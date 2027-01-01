@@ -5,13 +5,13 @@
    last-good snapshots in localStorage and labels their fetched
    times). Shared origin: cleanup deletes ONLY this app's own-prefix
    caches, never sibling apps' shells. */
-var CACHE = "hk-live-dashboard-v20270101c";
+var CACHE = "hk-live-dashboard-v20270101d";
 var SHELL = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
-  "./assets/style.css?v=20270101c",
-  "./assets/app.js?v=20270101c",
+  "./assets/style.css?v=20270101d",
+  "./assets/app.js?v=20270101d",
   "./assets/favicon.svg",
   "./assets/icons/icon-192.png",
   "./assets/icons/icon-512.png",
@@ -41,6 +41,9 @@ self.addEventListener("fetch", function (event) {
   /* Live data is network-only: never intercept cross-origin API or
      CCTV image requests. */
   if (url.origin !== self.location.origin) return;
+  /* Snapshot mirror data is freshness-sensitive: network-only, never
+     served from the shell cache. */
+  if (url.pathname.indexOf("/data/") !== -1) return;
   event.respondWith(
     caches.match(request).then(function (cached) {
       var network = fetch(request).then(function (response) {
