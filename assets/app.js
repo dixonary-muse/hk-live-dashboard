@@ -16155,7 +16155,7 @@ Error generating stack: ` + x.message + `
   }
 
   // src/fetchers-core.ts
-  var NORM_VERSION = 10;
+  var NORM_VERSION = 11;
   var LAZY_SOURCES = ["facilities", "pricewatch", "culture", "programmes"];
   var STALE_MS = 5 * 60 * 1000;
   var FETCH_TIMEOUT_MS2 = 12000;
@@ -16328,6 +16328,15 @@ Error generating stack: ` + x.message + `
     }
   }
   async function fetchText(url, signal) {
+    if (mirrorKeyFor(url)) {
+      try {
+        const buf = await fetchViaMirror(url, signal);
+        return new TextDecoder("utf-8").decode(buf);
+      } catch (e) {
+        if (signal.aborted)
+          throw e;
+      }
+    }
     let lastError = null;
     const attempts = ARCHIVE_ROUTES[url] ? 1 : 2;
     const directTimeoutMs = ARCHIVE_ROUTES[url] ? 6000 : FETCH_TIMEOUT_MS2;
@@ -17244,7 +17253,7 @@ Error generating stack: ` + x.message + `
     border: ["scores", "boundary", "ferry", "fx", "departure", "traffic", "driving", "parking", "weather", "rain", "aqhi", "facilities", "ae", "ev", "water", "outdoors", "food", "beach", "health", "holidays", "briefing", "compare", "trends", "culture", "press", "jobs", "prices"],
     medical: ["ae", "health", "facilities", "aqhi", "weather", "rain", "food", "traffic", "parking", "boundary", "driving", "departure", "water", "outdoors", "ev", "beach", "holidays", "scores", "briefing", "compare", "trends", "culture", "prices", "ferry", "press", "jobs", "fx"]
   };
-  var VERSION = "v20270101d";
+  var VERSION = "v20270101e";
   var STALE_AFTER_MINUTES = {
     weather: 20,
     rain: 25,
