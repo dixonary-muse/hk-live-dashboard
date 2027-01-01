@@ -251,11 +251,15 @@ async function fetchText(url: string, signal: AbortSignal): Promise<string> {
   // Archive-route files (AQHI, boundary): one direct attempt, then the
   // Historical Archive fallback in feeds.ts — see ARCHIVE_ROUTES there.
   const attempts = ARCHIVE_ROUTES[url] ? 1 : 2;
+  // Known CORS-blocked files: cap the direct attempt at 6 s so a
+  // hanging/full-download blocked response cannot delay the archive
+  // fallback (v20270101b; same cap as fetchBytes in feeds.ts).
+  const directTimeoutMs = ARCHIVE_ROUTES[url] ? 6_000 : FETCH_TIMEOUT_MS;
   for (let attempt = 0; attempt < attempts; attempt++) {
     try {
       const res = await fetch(url, {
         headers: { Accept: "application/json, text/xml, */*" },
-        signal: AbortSignal.any([signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(directTimeoutMs)]),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
       return await res.text();
