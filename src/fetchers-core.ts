@@ -16,6 +16,8 @@ import {
   ARCHIVE_ROUTES,
   biPair,
   fetchViaArchive,
+  fetchViaMirror,
+  mirrorKeyFor,
   peekArchiveHit,
   withArchiveRoute,
   fetchBeach,
@@ -61,7 +63,7 @@ import {
 // instead of up to 6 hours later for slow reference lists.
 // v10: Historical Archive rescue route — snapshots saved before it
 // (error / no-data for the 17 CORS-blocked sources) refetch on open.
-export const NORM_VERSION = 10;
+export const NORM_VERSION = 11;
 // Heavy reference lists are lazy-loaded through getSourceData after first
 // paint (facilities ~9k items, price watch ~2.8k products, culture ~400
 // events) so the main dashboard payload stays phone-friendly. Their
@@ -247,6 +249,18 @@ export function fetchSource(source: SourceId, signal: AbortSignal): Promise<Sour
 }
 
 async function fetchText(url: string, signal: AbortSignal): Promise<string> {
+  // Same-origin snapshot mirror first (v20270101e): AQHI + boundary
+  // live in this file's verbatim server fetchText, which bypassed the
+  // mirror wiring in feeds.ts fetchBytes — mirror, then archive/direct
+  // below, same as fetchBytes.
+  if (mirrorKeyFor(url)) {
+    try {
+      const buf = await fetchViaMirror(url, signal);
+      return new TextDecoder("utf-8").decode(buf);
+    } catch (e) {
+      if (signal.aborted) throw e;
+    }
+  }
   let lastError: unknown = null;
   // Archive-route files (AQHI, boundary): one direct attempt, then the
   // Historical Archive fallback in feeds.ts — see ARCHIVE_ROUTES there.

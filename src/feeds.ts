@@ -89,7 +89,7 @@ export async function fetchBytes(
   signal: AbortSignal,
   opts: { timeoutMs?: number; attempts?: number } = {},
 ): Promise<ArrayBuffer> {
-  // Same-origin snapshot mirror first (v20270101d): files whose hosts
+  // Same-origin snapshot mirror first (v20270101e): files whose hosts
   // block browser fetches are mirrored into data/ by GitHub Actions
   // every 15 minutes (tools/snapshot.mjs). Then the Historical Archive
   // route, then a direct attempt (freshest if the host ever allows
@@ -261,7 +261,7 @@ function loadMirrorManifest(): Promise<MirrorManifest | null> {
   return mirrorManifestPromise;
 }
 
-async function fetchViaMirror(
+export async function fetchViaMirror(
   url: string,
   signal: AbortSignal,
   opts: { timeoutMs?: number } = {},
