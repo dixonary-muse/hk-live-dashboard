@@ -13,7 +13,7 @@ export interface SourceResult {
   // GitHub port only: "archive" when any of the source's files came
   // from the DATA.GOV.HK Historical Archive route below (archiveTime
   // is the newest snapshot time used, HKT ISO). Absent = direct.
-  route?: "direct" | "archive";
+  route?: "direct" | "archive" | "snapshot";
   archiveTime?: string | null;
 }
 
@@ -89,17 +89,32 @@ export async function fetchBytes(
   signal: AbortSignal,
   opts: { timeoutMs?: number; attempts?: number } = {},
 ): Promise<ArrayBuffer> {
+  // Same-origin snapshot mirror first (v20270101d): files whose hosts
+  // block browser fetches are mirrored into data/ by GitHub Actions
+  // every 15 minutes (tools/snapshot.mjs). Then the Historical Archive
+  // route, then a direct attempt (freshest if the host ever allows
+  // browser fetches). Same bytes, same parsers — only the route is a
+  // platform adaptation, labelled with the snapshot time.
+  const errors: string[] = [];
+  if (mirrorKeyFor(url)) {
+    try {
+      return await fetchViaMirror(url, signal, opts);
+    } catch (e) {
+      if (signal.aborted) throw e;
+      errors.push(`snapshot: ${e instanceof Error ? e.message : "failed"}`);
+    }
+  }
+  if (ARCHIVE_ROUTES[url]) {
+    try {
+      return await fetchViaArchive(url, signal, opts);
+    } catch (e) {
+      if (signal.aborted) throw e;
+      errors.push(`archive: ${e instanceof Error ? e.message : "failed"}`);
+    }
+  }
   let lastError: unknown = null;
-  // Files with an archive route get one direct attempt (freshest if the
-  // host ever allows browser fetches), then the archive fallback below
-  // instead of a second doomed direct retry.
-  const attempts = ARCHIVE_ROUTES[url] ? 1 : (opts.attempts ?? 2);
-  // Known CORS-blocked files: cap the direct attempt at 6 s. In a real
-  // browser the blocked response is still downloaded in full before
-  // the CORS rejection (the rain grid is ~2.7 MB), and some hosts hang
-  // instead of answering — either way a long direct attempt only
-  // delays the archive fallback that actually serves the data.
-  const directTimeoutMs = ARCHIVE_ROUTES[url]
+  const attempts = errors.length > 0 ? 1 : (opts.attempts ?? 2);
+  const directTimeoutMs = errors.length > 0
     ? Math.min(opts.timeoutMs ?? FETCH_TIMEOUT_MS, 6_000)
     : (opts.timeoutMs ?? FETCH_TIMEOUT_MS);
   for (let attempt = 0; attempt < attempts; attempt++) {
@@ -121,15 +136,10 @@ export async function fetchBytes(
       }
     }
   }
-  if (ARCHIVE_ROUTES[url]) {
-    try {
-      return await fetchViaArchive(url, signal, opts);
-    } catch (e) {
-      if (signal.aborted) throw e;
-      throw new Error(
-        `Fetch failed: ${url} (direct: ${lastError instanceof Error ? lastError.message : "failed"}; archive: ${e instanceof Error ? e.message : "failed"})`,
-      );
-    }
+  if (errors.length > 0) {
+    throw new Error(
+      `Fetch failed: ${url} (${errors.join("; ")}; direct: ${lastError instanceof Error ? lastError.message : "failed"})`,
+    );
   }
   throw lastError instanceof Error ? lastError : new Error(`Fetch failed: ${url}`);
 }
@@ -145,6 +155,144 @@ export async function fetchText2(
 
 export async function fetchJson2<T>(url: string, signal: AbortSignal): Promise<T> {
   return JSON.parse(await fetchText2(url, signal)) as T;
+}
+
+/* ------------- Same-origin snapshot mirror (GitHub port) -------------
+ * The archive route above also fails from real browsers (verified
+ * 2027-01-01 in cloud Chromium and on iPhone, despite curl showing
+ * 200 + ACAO), so blocked files are mirrored same-origin instead:
+ * GitHub Actions runs tools/snapshot.mjs every 15 minutes, fetching
+ * the raw official files server-side into data/<key> plus
+ * data/manifest.json (per-file fetchedAt/status/bytes). The client
+ * fetches data/<key> first and labels the snapshot time
+ * (經 GitHub 快照取得，唔係即時); archive and direct remain fallbacks.
+ * Keys must match tools/snapshot.mjs. */
+export const MIRROR_KEYS: Record<string, string> = {
+  "https://www.aqhi.gov.hk/epd/ddata/html/out/aqhi_ind_rss_ChT.xml": "aqhi-cht.xml",
+  "https://www.aqhi.gov.hk/epd/ddata/html/out/aqhi_ind_rss_Eng.xml": "aqhi-eng.xml",
+  "https://www.aqhi.gov.hk/epd/ddata/html/out/24pc_Eng.xml": "pollutants-eng.xml",
+  "https://www.aqhi.gov.hk/epd/ddata/html/out/24pc_ChT.xml": "pollutants-cht.xml",
+  "https://data.weather.gov.hk/weatherAPI/hko_data/F3/Gridded_rainfall_nowcast.csv": "rain-nowcast.csv",
+  "https://data.weather.gov.hk/weatherAPI/hko_data/tide/ALL_en.csv": "tide.csv",
+  "https://data.weather.gov.hk/weatherAPI/hko_data/regional-weather/latest_10min_wind.csv": "wind-en.csv",
+  "https://data.weather.gov.hk/weatherAPI/hko_data/regional-weather/latest_10min_wind_uc.csv": "wind-tc.csv",
+  "https://www.csb.gov.hk/datagovhk/gov-vacancies/gov-job-vacancies-tc.json": "vacancies-tc.json",
+  "https://www.csb.gov.hk/datagovhk/gov-vacancies/gov-job-vacancies-en.json": "vacancies-en.json",
+  "https://secure1.info.gov.hk/immd/mobileapps/2bb9ae17/data/CPQueueTimeR.json": "boundary-r.json",
+  "https://secure1.info.gov.hk/immd/mobileapps/2bb9ae17/data/CPQueueTimeV.json": "boundary-v.json",
+  "https://resource.data.one.gov.hk/td/psiparkingspaces/spaceinfo/parkingspaces.csv": "street-info.csv",
+  "https://resource.data.one.gov.hk/td/psiparkingspaces/occupancystatus/occupancystatus.csv": "street-occupancy.csv",
+  "https://data.nmospiot.gov.hk/api/pvds/Download/parkingspace": "sensor-info.json",
+  "https://data.nmospiot.gov.hk/api/pvds/Download/occupancystatus": "sensor-occupancy.json",
+  "https://www.cfs.gov.hk/filemanager/foodalert/tc_chi/foodalert_datagovhk.xml": "food-tc.xml",
+  "https://www.cfs.gov.hk/filemanager/foodalert/english/foodalert_datagovhk.xml": "food-en.xml",
+  "https://cd.epic.epd.gov.hk/beachpsi/tc/beach2.rss": "beach-tc.rss",
+  "https://cd.epic.epd.gov.hk/beachpsi/en/beach2.rss": "beach-en.rss",
+  "https://www.1823.gov.hk/common/ical/en.json": "holidays-en.json",
+  "https://www.1823.gov.hk/common/ical/tc.json": "holidays-tc.json",
+  "https://www.consumer.org.hk/pricewatch/oilwatch/opendata/oilprice.json": "fuel.json",
+  "https://online-price-watch.consumer.org.hk/opw/opendata/pricewatch.json": "pricewatch.json",
+  "https://www.lcsd.gov.hk/datagovhk/event/events.xml": "culture-events.xml",
+  "https://www.lcsd.gov.hk/datagovhk/event/venues.xml": "culture-venues.xml",
+  "https://www.lcsd.gov.hk/datagovhk/event/eventDates.xml": "culture-dates.xml",
+  "https://www.info.gov.hk/gia/rss/general_en.xml": "press-en.xml",
+  "https://www.info.gov.hk/gia/rss/general_zh.xml": "press-zh.xml",
+  "https://www.rvd.gov.hk/datagovhk/1.4M.csv": "property-price.csv",
+  "https://www.rvd.gov.hk/datagovhk/1.3M.csv": "property-rent.csv",
+  "https://www.rvd.gov.hk/datagovhk/7.3.csv": "property-sales.csv",
+  "https://www.chp.gov.hk/files/misc/statistics-gvp.csv": "vaccination.csv",
+  "https://www.chp.gov.hk/files/misc/detection_of_influenza_viruses_in_respiratory_specimens_in_2026_en.csv": "resp-flu-2026.csv",
+  "https://www.chp.gov.hk/files/misc/detection_of_other_respiratory_viruses_in_respiratory_specimens_in_2026_en.csv": "resp-other-2026.csv",
+  "https://www.chp.gov.hk/files/misc/detection_of_influenza_viruses_in_respiratory_specimens_in_2027_en.csv": "resp-flu-2027.csv",
+  "https://www.chp.gov.hk/files/misc/detection_of_other_respiratory_viruses_in_respiratory_specimens_in_2027_en.csv": "resp-other-2027.csv",
+  "https://www.esd.wsd.gov.hk/wsms_open_data/WSMS_OPEN_DATA(all).csv": "water.csv",
+  "https://www.mardep.gov.hk/e_files/en/opendata/arrival_en.csv": "crossferry-arrival-en.csv",
+  "https://www.mardep.gov.hk/e_files/hk/opendata/arrival_tc.csv": "crossferry-arrival-tc.csv",
+  "https://www.mardep.gov.hk/e_files/en/opendata/depart_en.csv": "crossferry-depart-en.csv",
+  "https://www.mardep.gov.hk/e_files/hk/opendata/depart_tc.csv": "crossferry-depart-tc.csv",
+  "https://www.censtatd.gov.hk/api/get.php?id=510-60001&lang=en&full_series=1": "stats-cpi.json",
+  "https://www.censtatd.gov.hk/api/get.php?id=510-60002&lang=en&full_series=1": "stats-underlying.json",
+  "https://www.censtatd.gov.hk/api/get.php?id=210-06101&lang=en&full_series=1": "stats-labour.json",
+  "https://www.censtatd.gov.hk/api/get.php?id=110-01001&lang=en&full_series=1": "stats-population.json",
+  "https://data.smartplay.lcsd.gov.hk/rest/cms/api/v1/publ/contents/open-data/activity-prog/file": "programmes.json",
+  "https://www.fehd.gov.hk/english/map/fehd_map_e.xml": "fehd-toilets-en.xml",
+  "https://www.fehd.gov.hk/tc_chi/map/fehd_map_c.xml": "fehd-toilets-tc.xml",
+  "https://www.fehd.gov.hk/english/licensing/license/text/LP_Restaurants_EN.XML": "restaurants-en.xml",
+  "https://www.fehd.gov.hk/tc_chi/licensing/license/text/LP_Restaurants_TC.XML": "restaurants-tc.xml",
+  "https://www.drugoffice.gov.hk/eps/psi/LicPharmacyList.xml": "pharmacy.xml",
+};
+
+export function mirrorKeyFor(url: string): string | null {
+  if (MIRROR_KEYS[url]) return MIRROR_KEYS[url];
+  if (/URBTIX_eventBatch_\d{8}\.xml$/.test(url)) return "urbtix.xml";
+  if (url.startsWith("https://api.clp.com.hk/")) return "clp.json";
+  return null;
+}
+
+interface MirrorManifest {
+  generatedAt?: string;
+  files?: Record<
+    string,
+    { fetchedAt?: string | null; status?: string; bytes?: number | null }
+  >;
+}
+
+let mirrorManifestPromise: Promise<MirrorManifest | null> | null = null;
+function loadMirrorManifest(): Promise<MirrorManifest | null> {
+  if (!mirrorManifestPromise) {
+    mirrorManifestPromise = (async () => {
+      try {
+        const res = await fetch(new URL("data/manifest.json", window.location.href), {
+          cache: "no-store",
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (!res.ok) return null;
+        return (await res.json()) as MirrorManifest;
+      } catch {
+        return null;
+      }
+    })();
+    // A failed manifest load should not poison the whole session:
+    // allow the next refresh round to try again.
+    mirrorManifestPromise.then((m) => {
+      if (!m) mirrorManifestPromise = null;
+    });
+  }
+  return mirrorManifestPromise;
+}
+
+async function fetchViaMirror(
+  url: string,
+  signal: AbortSignal,
+  opts: { timeoutMs?: number } = {},
+): Promise<ArrayBuffer> {
+  const key = mirrorKeyFor(url);
+  if (!key) throw new Error(`No snapshot mirror for ${url}`);
+  const manifest = await loadMirrorManifest();
+  const entry = manifest?.files?.[key];
+  if (!entry || entry.status === "error" || !entry.fetchedAt) {
+    throw new Error(`no snapshot for ${key}`);
+  }
+  const timeoutMs = Math.max(opts.timeoutMs ?? FETCH_TIMEOUT_MS, 30_000);
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(new URL(`data/${key}`, window.location.href), {
+        cache: "no-store",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status} for data/${key}`);
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength === 0) throw new Error(`empty snapshot data/${key}`);
+      archiveHits.set(url, { route: "snapshot", time: entry.fetchedAt });
+      return buf;
+    } catch (e) {
+      lastError = e;
+      if (signal.aborted) throw e;
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 800));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(`snapshot fetch failed for ${key}`);
 }
 
 /* ------------- Historical Archive rescue route (GitHub port) -------------
@@ -227,12 +375,18 @@ export const ARCHIVE_ROUTES: Record<string, ArchiveCadence> = {
 // Archive snapshot time (HKT ISO) of the most recent archive fetch per
 // URL, so the owning fetcher can label its result. URLs are unique per
 // source, so parallel sources never claim each other's hits.
-const archiveHits = new Map<string, string>();
+const archiveHits = new Map<string, { route: "archive" | "snapshot"; time: string }>();
 // Snapshot minutes already probed 404 this session, per URL — refreshes
 // do not re-probe known-missing minutes.
 const archiveMisses = new Map<string, Set<string>>();
 
 export function peekArchiveHit(url: string): string | null {
+  return archiveHits.get(url)?.time ?? null;
+}
+
+export function peekRouteHit(
+  url: string,
+): { route: "archive" | "snapshot"; time: string } | null {
   return archiveHits.get(url) ?? null;
 }
 
@@ -240,14 +394,14 @@ export function peekArchiveHit(url: string): string | null {
 export function withArchiveRoute(result: SourceResult, urls: string[]): SourceResult {
   const hits = urls
     .map((u) => archiveHits.get(u))
-    .filter((v): v is string => Boolean(v))
-    .sort();
+    .filter((v): v is { route: "archive" | "snapshot"; time: string } => Boolean(v))
+    .sort((a, b) => a.time.localeCompare(b.time));
   for (const u of urls) archiveHits.delete(u);
   if (hits.length === 0) return result;
-  const archiveTime = hits.at(-1) ?? null;
+  const archiveTime = hits.at(-1)?.time ?? null;
   return {
     ...result,
-    route: "archive",
+    route: hits.some((h) => h.route === "snapshot") ? "snapshot" : "archive",
     archiveTime,
     sourceUpdatedAt: result.sourceUpdatedAt ?? archiveTime,
   };
@@ -642,7 +796,7 @@ export async function fetchViaArchive(
       continue;
     }
     if (buf) {
-      archiveHits.set(url, isoOfStamp(stamp));
+      archiveHits.set(url, { route: "archive", time: isoOfStamp(stamp) });
       try {
         window.localStorage.setItem(archiveCacheKey(url), stamp);
       } catch {
@@ -674,7 +828,7 @@ export async function fetchViaArchive(
           true,
         );
         if (buf) {
-          archiveHits.set(url, isoOfStamp(stamp));
+          archiveHits.set(url, { route: "archive", time: isoOfStamp(stamp) });
           try {
             window.localStorage.setItem(archiveCacheKey(url), stamp);
           } catch {
@@ -1304,10 +1458,17 @@ export async function fetchWater(signal: AbortSignal): Promise<SourceResult> {
       attempts: 1,
     });
     const notices = parseWaterCsv(decodeWsdCsv(buf));
+    const hit = peekRouteHit(WSD_CSV_URL);
+    archiveHits.delete(WSD_CSV_URL);
     return {
-      data: { notices, route: "direct", archiveTime: null },
-      // The CSV carries no source timestamp; fetched time is shown instead.
-      sourceUpdatedAt: null,
+      data: {
+        notices,
+        route: hit?.route ?? "direct",
+        archiveTime: hit?.time ?? null,
+      },
+      // The CSV carries no source timestamp; snapshot/fetched time shown.
+      sourceUpdatedAt: hit?.time ?? null,
+      ...(hit ? { route: hit.route, archiveTime: hit.time } : {}),
     };
   } catch (e) {
     directError = e;
@@ -2599,7 +2760,12 @@ export async function fetchCrossFerry(signal: AbortSignal): Promise<SourceResult
   const [arrivals, departures] = await Promise.all([load("arrival"), load("depart")]);
   const sailings = [...arrivals, ...departures].sort((a, b) => a.time.localeCompare(b.time));
   if (sailings.length === 0) throw new Error("Cross-boundary ferry list was empty");
-  return { data: { sailings }, sourceUpdatedAt: null };
+  return withArchiveRoute({ data: { sailings }, sourceUpdatedAt: null }, [
+    "https://www.mardep.gov.hk/e_files/en/opendata/arrival_en.csv",
+    "https://www.mardep.gov.hk/e_files/hk/opendata/arrival_tc.csv",
+    "https://www.mardep.gov.hk/e_files/en/opendata/depart_en.csv",
+    "https://www.mardep.gov.hk/e_files/hk/opendata/depart_tc.csv",
+  ]);
 }
 
 /* --------------------------- fuel + prices -------------------------- */
@@ -3332,10 +3498,10 @@ export async function fetchUrbtix(signal: AbortSignal): Promise<SourceResult> {
     String(a.nextPerf ?? a.startDate).localeCompare(String(b.nextPerf ?? b.startDate)),
   );
   const total = events.length;
-  return {
+  return withArchiveRoute({
     data: { batchDate, total, events: events.slice(0, 120) },
     sourceUpdatedAt: `${batchDate.slice(0, 4)}-${batchDate.slice(4, 6)}-${batchDate.slice(6, 8)}T00:00:00+08:00`,
-  };
+  }, [`https://fs-open-1304240968.cos.ap-hongkong.myqcloud.com/prod/gprd/URBTIX_eventBatch_${batchDate}.xml`]);
 }
 
 /* LCSD community recreation & sports programmes via SmartPLAY open
@@ -3393,10 +3559,10 @@ export async function fetchProgrammes(signal: AbortSignal): Promise<SourceResult
     linkEn: s(r, "EN_URL"),
   }));
   if (items.length === 0) throw new Error("No upcoming LCSD programmes in SmartPLAY file");
-  return {
-    data: { totalUpcoming: upcoming.length, items },
-    sourceUpdatedAt: null,
-  };
+  return withArchiveRoute(
+    { data: { totalUpcoming: upcoming.length, items }, sourceUpdatedAt: null },
+    ["https://data.smartplay.lcsd.gov.hk/rest/cms/api/v1/publ/contents/open-data/activity-prog/file"],
+  );
 }
 
 /* Hong Kong Public Libraries RSS: library notices + e-resources
@@ -3661,7 +3827,7 @@ export async function fetchStats(signal: AbortSignal): Promise<SourceResult> {
   }
   const fig = (r: CsdRow | null): number | null =>
     r && typeof r.figure === "number" ? r.figure : null;
-  return {
+  return withArchiveRoute({
     data: {
       cpi: cpiIndex.latest
         ? {
@@ -3702,7 +3868,12 @@ export async function fetchStats(signal: AbortSignal): Promise<SourceResult> {
         : null,
     },
     sourceUpdatedAt: null,
-  };
+  }, [
+    "https://www.censtatd.gov.hk/api/get.php?id=510-60001&lang=en&full_series=1",
+    "https://www.censtatd.gov.hk/api/get.php?id=510-60002&lang=en&full_series=1",
+    "https://www.censtatd.gov.hk/api/get.php?id=210-06101&lang=en&full_series=1",
+    "https://www.censtatd.gov.hk/api/get.php?id=110-01001&lang=en&full_series=1",
+  ]);
 }
 
 /* Health extras: Government Vaccination Programme doses (monthly,
@@ -3954,10 +4125,13 @@ export async function fetchClpEv(signal: AbortSignal): Promise<SourceResult> {
           chargers: chargers.slice(0, 12),
         };
       });
-      return {
-        data: { total: json.data?.totalSearchResult ?? rows.length, stations },
-        sourceUpdatedAt: latestUpdate,
-      };
+      return withArchiveRoute(
+        {
+          data: { total: json.data?.totalSearchResult ?? rows.length, stations },
+          sourceUpdatedAt: latestUpdate,
+        },
+        [url],
+      );
     } catch (e) {
       lastError = e instanceof Error ? e.message : String(e);
     }

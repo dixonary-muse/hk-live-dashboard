@@ -186,7 +186,7 @@ export interface WaterShape {
   >;
   // "direct" = live WSD CSV; "archive" = DATA.GOV.HK Historical Archive
   // latest version (archiveTime is that version's timestamp; HKT).
-  route: ("direct" | "archive");
+  route: ("direct" | "archive" | "snapshot");
   archiveTime: string | null;
 }
 

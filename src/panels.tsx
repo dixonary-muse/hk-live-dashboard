@@ -1129,9 +1129,11 @@ export function DataHealthPanel({
                   {L("更新頻率", "Updates")} {bi(lang, meta.freq)} · {t(lang, "sourceUpdated")}：
                   {result.sourceUpdatedAt ? fmtTime(result.sourceUpdatedAt, lang) : t(lang, "noSourceTime")} ·{" "}
                   {t(lang, "fetched")}：{fmtTime(result.fetchedAt, lang)} ({ageLabel(result.fetchedAt, lang)})
-                  {result.route === "archive"
-                    ? ` · ${L(`經歷史檔案（快照 ${fmtTime(result.archiveTime ?? null, lang)}），唔係即時`, `via Historical Archive (snapshot ${fmtTime(result.archiveTime ?? null, lang)}), not real-time`)}`
-                    : ""}
+                  {result.route === "snapshot"
+                    ? ` · ${L(`經 GitHub 快照（${fmtTime(result.archiveTime ?? null, lang)}），唔係即時`, `via GitHub snapshot (${fmtTime(result.archiveTime ?? null, lang)}), not real-time`)}`
+                    : result.route === "archive"
+                      ? ` · ${L(`經歷史檔案（快照 ${fmtTime(result.archiveTime ?? null, lang)}），唔係即時`, `via Historical Archive (snapshot ${fmtTime(result.archiveTime ?? null, lang)}), not real-time`)}`
+                      : ""}
                   {result.error ? ` · ${errorText(lang, result.error)}` : ""}
                 </div>
                 <a

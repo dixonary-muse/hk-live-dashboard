@@ -2060,7 +2060,8 @@ export function App() {
                         // Archive-route data is judged by its snapshot
                         // age, not when the browser fetched the file.
                         fetchedAt:
-                          dash[source].route === "archive"
+                          dash[source].route === "archive" ||
+                            dash[source].route === "snapshot"
                             ? (dash[source].archiveTime ?? dash[source].fetchedAt)
                             : dash[source].fetchedAt,
                       })),
@@ -2217,13 +2218,19 @@ export function App() {
                               : t(lang, "noSourceTime")}
                             {" · "}
                             {t(lang, "fetched")}：{fmtTime(result?.fetchedAt ?? null, lang)} ({ageLabel(result?.fetchedAt ?? null, lang)})
-                            {result?.route === "archive" && (
+                            {(result?.route === "archive" ||
+                              result?.route === "snapshot") && (
                               <>
                                 <br />
-                                {L(
-                                  `經 DATA.GOV.HK 歷史檔案取得（快照 ${fmtTime(result.archiveTime ?? null, lang)}），唔係即時`,
-                                  `Via DATA.GOV.HK Historical Archive (snapshot ${fmtTime(result.archiveTime ?? null, lang)}) — not real-time`,
-                                )}
+                                {result.route === "snapshot"
+                                  ? L(
+                                      `經 GitHub 快照取得（${fmtTime(result.archiveTime ?? null, lang)}），唔係即時`,
+                                      `Via GitHub snapshot (${fmtTime(result.archiveTime ?? null, lang)}) — not real-time`,
+                                    )
+                                  : L(
+                                      `經 DATA.GOV.HK 歷史檔案取得（快照 ${fmtTime(result.archiveTime ?? null, lang)}），唔係即時`,
+                                      `Via DATA.GOV.HK Historical Archive (snapshot ${fmtTime(result.archiveTime ?? null, lang)}) — not real-time`,
+                                    )}
                               </>
                             )}
                             {result?.error ? ` · ! ${errorText(lang, result.error)}` : ""}
@@ -2378,8 +2385,8 @@ function HelpBody({ lang }: { lang: Lang }) {
     {
       title: { zh: "呢個係咩", en: "What this is" },
       body: {
-        zh: `全港即時生活儀表板 GitHub 版（${VERSION}），係 Muse 版嘅原樣移植。所有卡用 DATA.GOV.HK／政府部門開放數據，由你部裝置嘅瀏覽器直接擷取，唔經任何伺服器；設定、上次成功資料同趨勢快照只存喺裝置 localStorage。個別來源如果唔容許瀏覽器跨站擷取（CORS），會先試經 DATA.GOV.HK 歷史檔案攞同一份官方檔案嘅最新快照，卡底標明快照時間，唔係即時；口岸排隊快照超過一小時、路邊位空位唔係今日快照嗰陣會寧願唔顯示數字。救唔到嘅來源（跨境渡輪、康體活動、統計處數字、城市售票網、中電充電站）嗰張卡會老實顯示更新失敗同上次資料，唔會扮有數據。地圖係示意圖：圖釘喺真座標、無街道底圖，路線連結照開 Google Maps。開啟嗰陣畫面即刻顯示：有上次資料會先出上次資料（標明擷取時間），跟住逐個來源一路擷取一路顯示，唔使等最慢嗰個；摘要上面有「已載入 X/Y 個來源」進度，未載入嘅部分會講明，唔會當作正常。某個來源失敗嗰陣，嗰張卡顯示上次成功資料並標明，其餘卡照常。開啟期間約每 5 分鐘自動更新，每張卡可以逐張重試；趨勢快照喺開啟／更新嗰陣記錄，最多每 15 分鐘一次，唔會通知你。更新（手動、自動、逐卡重試）同樣逐個來源原地換入，保留上次資料同捲動位置，只顯示「載入中／更新中」徽章，唔會清空畫面；載入期間可以捲動、切換語言／字體／情境，唔會中斷載入。頂部係精簡單行 header，分享／地圖／自訂主頁／數據健康喺下面可橫向捲動嘅按鈕列。`,
-        en: `The Hong Kong Live Dashboard GitHub version (${VERSION}), an identical port of the Muse version. All cards use DATA.GOV.HK / department open data, fetched directly by your browser with no server in between; settings, last-good data and trend snapshots live only in this device’s localStorage. If a source does not allow browser cross-origin fetching (CORS), the same official file is fetched as the latest DATA.GOV.HK Historical Archive snapshot instead, labelled with its snapshot time in the card footer — not real-time; boundary queues older than an hour and on-street vacancies that are not today's snapshot are suppressed rather than shown. Sources with no archive route (cross-boundary ferries, SmartPLAY programmes, C&SD statistics, URBTIX, CLP chargers) honestly show the update failure and last good data instead of faking figures. The map is schematic: pins at real coordinates with no street base map; route links still open Google Maps. On open the page shows immediately: last good data first when there is any (labelled with its fetched time), then each source loads and displays one by one — no waiting for the slowest. A “X of Y sources loaded” progress line sits above the summary, and parts still loading are named, never treated as normal. If one source fails, its card shows the last good data with a badge while the rest keep working. Auto-refreshes about every 5 minutes while open, each card can be retried individually, and trend snapshots are recorded on open/refresh, at most every 15 minutes, without notifying you. Every refresh (manual, automatic, per-card retry) swaps sources in one by one, keeping last good data and your scroll position — only a Loading/Updating badge shows; the screen never blanks. You can scroll and switch language, font or scenario while loading continues. The header is a slim single row; Share / Map / Customise / Data health live in the horizontally scrollable chip row below it.`,
+        zh: `全港即時生活儀表板 GitHub 版（${VERSION}），係 Muse 版嘅原樣移植。所有卡用 DATA.GOV.HK／政府部門開放數據，由你部裝置嘅瀏覽器直接擷取，唔經任何伺服器；設定、上次成功資料同趨勢快照只存喺裝置 localStorage。個別來源如果唔容許瀏覽器跨站擷取（CORS），會經 GitHub 快照鏡像攞同一份官方檔案（GitHub Actions 每 15 分鐘喺伺服器端擷取一次，慢來源按其更新頻率），卡底標明快照時間，唔係即時；快照攞唔到先至試 DATA.GOV.HK 歷史檔案同直連。口岸排隊快照超過一小時、路邊位空位唔係今日快照嗰陣會寧願唔顯示數字。連快照都攞唔到嘅來源（例如中電充電站 API 回傳 403、水務署主機連唔上時嘅停水通告）嗰張卡會老實顯示更新失敗同上次資料，唔會扮有數據。地圖係示意圖：圖釘喺真座標、無街道底圖，路線連結照開 Google Maps。開啟嗰陣畫面即刻顯示：有上次資料會先出上次資料（標明擷取時間），跟住逐個來源一路擷取一路顯示，唔使等最慢嗰個；摘要上面有「已載入 X/Y 個來源」進度，未載入嘅部分會講明，唔會當作正常。某個來源失敗嗰陣，嗰張卡顯示上次成功資料並標明，其餘卡照常。開啟期間約每 5 分鐘自動更新，每張卡可以逐張重試；趨勢快照喺開啟／更新嗰陣記錄，最多每 15 分鐘一次，唔會通知你。更新（手動、自動、逐卡重試）同樣逐個來源原地換入，保留上次資料同捲動位置，只顯示「載入中／更新中」徽章，唔會清空畫面；載入期間可以捲動、切換語言／字體／情境，唔會中斷載入。頂部係精簡單行 header，分享／地圖／自訂主頁／數據健康喺下面可橫向捲動嘅按鈕列。`,
+        en: `The Hong Kong Live Dashboard GitHub version (${VERSION}), an identical port of the Muse version. All cards use DATA.GOV.HK / department open data, fetched directly by your browser with no server in between; settings, last-good data and trend snapshots live only in this device’s localStorage. If a source does not allow browser cross-origin fetching (CORS), the same official file is served from a GitHub snapshot mirror instead (GitHub Actions fetches it server-side every 15 minutes; slow sources at their own cadence), labelled with its snapshot time in the card footer — not real-time; the DATA.GOV.HK Historical Archive and a direct fetch remain fallbacks. Boundary queues older than an hour and on-street vacancies that are not today's snapshot are suppressed rather than shown. Sources even the snapshot cannot reach (e.g. the CLP charger API returning 403, or water notices while the WSD host is unreachable) honestly show the update failure and last good data instead of faking figures. The map is schematic: pins at real coordinates with no street base map; route links still open Google Maps. On open the page shows immediately: last good data first when there is any (labelled with its fetched time), then each source loads and displays one by one — no waiting for the slowest. A “X of Y sources loaded” progress line sits above the summary, and parts still loading are named, never treated as normal. If one source fails, its card shows the last good data with a badge while the rest keep working. Auto-refreshes about every 5 minutes while open, each card can be retried individually, and trend snapshots are recorded on open/refresh, at most every 15 minutes, without notifying you. Every refresh (manual, automatic, per-card retry) swaps sources in one by one, keeping last good data and your scroll position — only a Loading/Updating badge shows; the screen never blanks. You can scroll and switch language, font or scenario while loading continues. The header is a slim single row; Share / Map / Customise / Data health live in the horizontally scrollable chip row below it.`,
       },
     },
     {
@@ -2413,8 +2420,8 @@ function HelpBody({ lang }: { lang: Lang }) {
     {
       title: { zh: "停水、交通消息、食物警報", en: "Water, traffic news, food alerts" },
       body: {
-        zh: "水務署停水通告原檔每 5 分鐘更新，只喺影響你儲存地區時先喺摘要提醒，其餘時間可搜尋。水務署主機連唔上嗰陣，卡會自動改用 DATA.GOV.HK 歷史檔案最新版本並標明檔案時間，唔會扮即時。特別交通消息係運輸署原文，最新排最前。食物警報嚟自食安中心，㩒「標記已睇」之後新增嘅會標「新增」。",
-        en: "WSD suspension notices (source file updates every 5 minutes) only appear in the summary when they affect your saved district; otherwise they are searchable. If the WSD host is unreachable, the card automatically uses the latest DATA.GOV.HK Historical Archive version and labels its archive time — never passed off as real-time. Special traffic news is the Transport Department's verbatim text, newest first. Food alerts come from the Centre for Food Safety; after Mark as seen, newer alerts are flagged NEW.",
+        zh: "水務署停水通告原檔每 5 分鐘更新，只喺影響你儲存地區時先喺摘要提醒，其餘時間可搜尋。水務署主機連唔上嗰陣，卡會自動改用 GitHub 快照／DATA.GOV.HK 歷史檔案最新版本並標明時間，唔會扮即時。特別交通消息係運輸署原文，最新排最前。食物警報嚟自食安中心，㩒「標記已睇」之後新增嘅會標「新增」。",
+        en: "WSD suspension notices (source file updates every 5 minutes) only appear in the summary when they affect your saved district; otherwise they are searchable. If the WSD host is unreachable, the card automatically uses the latest GitHub snapshot / DATA.GOV.HK Historical Archive version and labels its time — never passed off as real-time. Special traffic news is the Transport Department's verbatim text, newest first. Food alerts come from the Centre for Food Safety; after Mark as seen, newer alerts are flagged NEW.",
       },
     },
     {

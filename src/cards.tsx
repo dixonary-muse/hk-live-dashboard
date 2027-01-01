@@ -1764,7 +1764,12 @@ export function WaterCard({
   return (
     <div>
       <p className="text-sm text-[var(--dim)]">
-        {data.route === "archive"
+        {data.route === "snapshot"
+          ? L(
+              `水務署暫停供水通告（原檔每五分鐘更新）。現顯示 GitHub 快照版本（${fmtTime(data.archiveTime, lang)}），唔係即時；現正停水／未開始嘅排最前。摘要只會喺影響你儲存地區時先提醒。`,
+              `Water Supplies Department suspension notices (source file updates every 5 minutes). This shows the GitHub snapshot version (${fmtTime(data.archiveTime, lang)}) — not real-time. Current/upcoming suspensions are listed first. The summary only flags notices affecting your saved districts.`,
+            )
+          : data.route === "archive"
           ? L(
               `水務署暫停供水通告（原檔每五分鐘更新）。水務署主機暫時連唔上，現顯示 DATA.GOV.HK 歷史檔案最新版本（${fmtTime(data.archiveTime, lang)}），唔係即時；現正停水／未開始嘅排最前。摘要只會喺影響你儲存地區時先提醒。`,
               `Water Supplies Department suspension notices (source file updates every 5 minutes). The WSD host is currently unreachable, so this shows the latest DATA.GOV.HK Historical Archive version (${fmtTime(data.archiveTime, lang)}) — not real-time. Current/upcoming suspensions are listed first. The summary only flags notices affecting your saved districts.`,

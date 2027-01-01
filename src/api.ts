@@ -123,7 +123,7 @@ export interface SourceEntry<T> {
   error: string | null;
   // GitHub port: "archive" when the data came via the DATA.GOV.HK
   // Historical Archive route; archiveTime is the snapshot time (HKT).
-  route?: "direct" | "archive";
+  route?: "direct" | "archive" | "snapshot";
   archiveTime?: string | null;
 }
 
@@ -192,7 +192,7 @@ interface SnapshotRecord {
   fetchedAt: string | null;
   error: string | null;
   norm: number;
-  route?: "direct" | "archive";
+  route?: "direct" | "archive" | "snapshot";
   archiveTime?: string | null;
 }
 
@@ -461,7 +461,8 @@ const ARCHIVE_BATCH_SOURCES: ReadonlySet<SourceId> = new Set([
   ...ARCHIVE_PRIORITY_SOURCES,
   "boundary", "street", "water", "food", "beach", "holidays",
   "fuel", "pricewatch", "culture", "press", "vacancies",
-  "property", "healthx", "facilities",
+  "property", "healthx", "facilities", "crossferry", "stats",
+  "urbtix", "programmes", "clpev",
 ]);
 const ARCHIVE_BATCH_MAX = 3;
 let archiveBatchActive = 0;
