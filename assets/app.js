@@ -13118,9 +13118,28 @@ Error generating stack: ` + x.message + `
     return { zh: "", en: "" };
   }
   async function fetchBytes(url, signal, opts = {}) {
+    const errors = [];
+    if (mirrorKeyFor(url)) {
+      try {
+        return await fetchViaMirror(url, signal, opts);
+      } catch (e) {
+        if (signal.aborted)
+          throw e;
+        errors.push(`snapshot: ${e instanceof Error ? e.message : "failed"}`);
+      }
+    }
+    if (ARCHIVE_ROUTES[url]) {
+      try {
+        return await fetchViaArchive(url, signal, opts);
+      } catch (e) {
+        if (signal.aborted)
+          throw e;
+        errors.push(`archive: ${e instanceof Error ? e.message : "failed"}`);
+      }
+    }
     let lastError = null;
-    const attempts = ARCHIVE_ROUTES[url] ? 1 : opts.attempts ?? 2;
-    const directTimeoutMs = ARCHIVE_ROUTES[url] ? Math.min(opts.timeoutMs ?? FETCH_TIMEOUT_MS, 6000) : opts.timeoutMs ?? FETCH_TIMEOUT_MS;
+    const attempts = errors.length > 0 ? 1 : opts.attempts ?? 2;
+    const directTimeoutMs = errors.length > 0 ? Math.min(opts.timeoutMs ?? FETCH_TIMEOUT_MS, 6000) : opts.timeoutMs ?? FETCH_TIMEOUT_MS;
     for (let attempt = 0;attempt < attempts; attempt++) {
       try {
         const res = await fetch(url, {
@@ -13142,14 +13161,8 @@ Error generating stack: ` + x.message + `
         }
       }
     }
-    if (ARCHIVE_ROUTES[url]) {
-      try {
-        return await fetchViaArchive(url, signal, opts);
-      } catch (e) {
-        if (signal.aborted)
-          throw e;
-        throw new Error(`Fetch failed: ${url} (direct: ${lastError instanceof Error ? lastError.message : "failed"}; archive: ${e instanceof Error ? e.message : "failed"})`);
-      }
+    if (errors.length > 0) {
+      throw new Error(`Fetch failed: ${url} (${errors.join("; ")}; direct: ${lastError instanceof Error ? lastError.message : "failed"})`);
     }
     throw lastError instanceof Error ? lastError : new Error(`Fetch failed: ${url}`);
   }
@@ -13159,6 +13172,126 @@ Error generating stack: ` + x.message + `
   }
   async function fetchJson2(url, signal) {
     return JSON.parse(await fetchText2(url, signal));
+  }
+  var MIRROR_KEYS = {
+    "https://www.aqhi.gov.hk/epd/ddata/html/out/aqhi_ind_rss_ChT.xml": "aqhi-cht.xml",
+    "https://www.aqhi.gov.hk/epd/ddata/html/out/aqhi_ind_rss_Eng.xml": "aqhi-eng.xml",
+    "https://www.aqhi.gov.hk/epd/ddata/html/out/24pc_Eng.xml": "pollutants-eng.xml",
+    "https://www.aqhi.gov.hk/epd/ddata/html/out/24pc_ChT.xml": "pollutants-cht.xml",
+    "https://data.weather.gov.hk/weatherAPI/hko_data/F3/Gridded_rainfall_nowcast.csv": "rain-nowcast.csv",
+    "https://data.weather.gov.hk/weatherAPI/hko_data/tide/ALL_en.csv": "tide.csv",
+    "https://data.weather.gov.hk/weatherAPI/hko_data/regional-weather/latest_10min_wind.csv": "wind-en.csv",
+    "https://data.weather.gov.hk/weatherAPI/hko_data/regional-weather/latest_10min_wind_uc.csv": "wind-tc.csv",
+    "https://www.csb.gov.hk/datagovhk/gov-vacancies/gov-job-vacancies-tc.json": "vacancies-tc.json",
+    "https://www.csb.gov.hk/datagovhk/gov-vacancies/gov-job-vacancies-en.json": "vacancies-en.json",
+    "https://secure1.info.gov.hk/immd/mobileapps/2bb9ae17/data/CPQueueTimeR.json": "boundary-r.json",
+    "https://secure1.info.gov.hk/immd/mobileapps/2bb9ae17/data/CPQueueTimeV.json": "boundary-v.json",
+    "https://resource.data.one.gov.hk/td/psiparkingspaces/spaceinfo/parkingspaces.csv": "street-info.csv",
+    "https://resource.data.one.gov.hk/td/psiparkingspaces/occupancystatus/occupancystatus.csv": "street-occupancy.csv",
+    "https://data.nmospiot.gov.hk/api/pvds/Download/parkingspace": "sensor-info.json",
+    "https://data.nmospiot.gov.hk/api/pvds/Download/occupancystatus": "sensor-occupancy.json",
+    "https://www.cfs.gov.hk/filemanager/foodalert/tc_chi/foodalert_datagovhk.xml": "food-tc.xml",
+    "https://www.cfs.gov.hk/filemanager/foodalert/english/foodalert_datagovhk.xml": "food-en.xml",
+    "https://cd.epic.epd.gov.hk/beachpsi/tc/beach2.rss": "beach-tc.rss",
+    "https://cd.epic.epd.gov.hk/beachpsi/en/beach2.rss": "beach-en.rss",
+    "https://www.1823.gov.hk/common/ical/en.json": "holidays-en.json",
+    "https://www.1823.gov.hk/common/ical/tc.json": "holidays-tc.json",
+    "https://www.consumer.org.hk/pricewatch/oilwatch/opendata/oilprice.json": "fuel.json",
+    "https://online-price-watch.consumer.org.hk/opw/opendata/pricewatch.json": "pricewatch.json",
+    "https://www.lcsd.gov.hk/datagovhk/event/events.xml": "culture-events.xml",
+    "https://www.lcsd.gov.hk/datagovhk/event/venues.xml": "culture-venues.xml",
+    "https://www.lcsd.gov.hk/datagovhk/event/eventDates.xml": "culture-dates.xml",
+    "https://www.info.gov.hk/gia/rss/general_en.xml": "press-en.xml",
+    "https://www.info.gov.hk/gia/rss/general_zh.xml": "press-zh.xml",
+    "https://www.rvd.gov.hk/datagovhk/1.4M.csv": "property-price.csv",
+    "https://www.rvd.gov.hk/datagovhk/1.3M.csv": "property-rent.csv",
+    "https://www.rvd.gov.hk/datagovhk/7.3.csv": "property-sales.csv",
+    "https://www.chp.gov.hk/files/misc/statistics-gvp.csv": "vaccination.csv",
+    "https://www.chp.gov.hk/files/misc/detection_of_influenza_viruses_in_respiratory_specimens_in_2026_en.csv": "resp-flu-2026.csv",
+    "https://www.chp.gov.hk/files/misc/detection_of_other_respiratory_viruses_in_respiratory_specimens_in_2026_en.csv": "resp-other-2026.csv",
+    "https://www.chp.gov.hk/files/misc/detection_of_influenza_viruses_in_respiratory_specimens_in_2027_en.csv": "resp-flu-2027.csv",
+    "https://www.chp.gov.hk/files/misc/detection_of_other_respiratory_viruses_in_respiratory_specimens_in_2027_en.csv": "resp-other-2027.csv",
+    "https://www.esd.wsd.gov.hk/wsms_open_data/WSMS_OPEN_DATA(all).csv": "water.csv",
+    "https://www.mardep.gov.hk/e_files/en/opendata/arrival_en.csv": "crossferry-arrival-en.csv",
+    "https://www.mardep.gov.hk/e_files/hk/opendata/arrival_tc.csv": "crossferry-arrival-tc.csv",
+    "https://www.mardep.gov.hk/e_files/en/opendata/depart_en.csv": "crossferry-depart-en.csv",
+    "https://www.mardep.gov.hk/e_files/hk/opendata/depart_tc.csv": "crossferry-depart-tc.csv",
+    "https://www.censtatd.gov.hk/api/get.php?id=510-60001&lang=en&full_series=1": "stats-cpi.json",
+    "https://www.censtatd.gov.hk/api/get.php?id=510-60002&lang=en&full_series=1": "stats-underlying.json",
+    "https://www.censtatd.gov.hk/api/get.php?id=210-06101&lang=en&full_series=1": "stats-labour.json",
+    "https://www.censtatd.gov.hk/api/get.php?id=110-01001&lang=en&full_series=1": "stats-population.json",
+    "https://data.smartplay.lcsd.gov.hk/rest/cms/api/v1/publ/contents/open-data/activity-prog/file": "programmes.json",
+    "https://www.fehd.gov.hk/english/map/fehd_map_e.xml": "fehd-toilets-en.xml",
+    "https://www.fehd.gov.hk/tc_chi/map/fehd_map_c.xml": "fehd-toilets-tc.xml",
+    "https://www.fehd.gov.hk/english/licensing/license/text/LP_Restaurants_EN.XML": "restaurants-en.xml",
+    "https://www.fehd.gov.hk/tc_chi/licensing/license/text/LP_Restaurants_TC.XML": "restaurants-tc.xml",
+    "https://www.drugoffice.gov.hk/eps/psi/LicPharmacyList.xml": "pharmacy.xml"
+  };
+  function mirrorKeyFor(url) {
+    if (MIRROR_KEYS[url])
+      return MIRROR_KEYS[url];
+    if (/URBTIX_eventBatch_\d{8}\.xml$/.test(url))
+      return "urbtix.xml";
+    if (url.startsWith("https://api.clp.com.hk/"))
+      return "clp.json";
+    return null;
+  }
+  var mirrorManifestPromise = null;
+  function loadMirrorManifest() {
+    if (!mirrorManifestPromise) {
+      mirrorManifestPromise = (async () => {
+        try {
+          const res = await fetch(new URL("data/manifest.json", window.location.href), {
+            cache: "no-store",
+            signal: AbortSignal.timeout(15000)
+          });
+          if (!res.ok)
+            return null;
+          return await res.json();
+        } catch {
+          return null;
+        }
+      })();
+      mirrorManifestPromise.then((m) => {
+        if (!m)
+          mirrorManifestPromise = null;
+      });
+    }
+    return mirrorManifestPromise;
+  }
+  async function fetchViaMirror(url, signal, opts = {}) {
+    const key = mirrorKeyFor(url);
+    if (!key)
+      throw new Error(`No snapshot mirror for ${url}`);
+    const manifest = await loadMirrorManifest();
+    const entry = manifest?.files?.[key];
+    if (!entry || entry.status === "error" || !entry.fetchedAt) {
+      throw new Error(`no snapshot for ${key}`);
+    }
+    const timeoutMs = Math.max(opts.timeoutMs ?? FETCH_TIMEOUT_MS, 30000);
+    let lastError = null;
+    for (let attempt = 0;attempt < 2; attempt++) {
+      try {
+        const res = await fetch(new URL(`data/${key}`, window.location.href), {
+          cache: "no-store",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+        });
+        if (!res.ok)
+          throw new Error(`HTTP ${res.status} for data/${key}`);
+        const buf = await res.arrayBuffer();
+        if (buf.byteLength === 0)
+          throw new Error(`empty snapshot data/${key}`);
+        archiveHits.set(url, { route: "snapshot", time: entry.fetchedAt });
+        return buf;
+      } catch (e) {
+        lastError = e;
+        if (signal.aborted)
+          throw e;
+        if (attempt === 0)
+          await new Promise((r) => setTimeout(r, 800));
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(`snapshot fetch failed for ${key}`);
   }
   var HOURLY_5_10 = { kind: "hourly", minutes: [5, 6, 7, 8, 9, 10] };
   var DAILY = { kind: "daily" };
@@ -13204,18 +13337,21 @@ Error generating stack: ` + x.message + `
   var archiveHits = new Map;
   var archiveMisses = new Map;
   function peekArchiveHit(url) {
+    return archiveHits.get(url)?.time ?? null;
+  }
+  function peekRouteHit(url) {
     return archiveHits.get(url) ?? null;
   }
   function withArchiveRoute(result, urls) {
-    const hits = urls.map((u) => archiveHits.get(u)).filter((v) => Boolean(v)).sort();
+    const hits = urls.map((u) => archiveHits.get(u)).filter((v) => Boolean(v)).sort((a, b) => a.time.localeCompare(b.time));
     for (const u of urls)
       archiveHits.delete(u);
     if (hits.length === 0)
       return result;
-    const archiveTime = hits.at(-1) ?? null;
+    const archiveTime = hits.at(-1)?.time ?? null;
     return {
       ...result,
-      route: "archive",
+      route: hits.some((h) => h.route === "snapshot") ? "snapshot" : "archive",
       archiveTime,
       sourceUpdatedAt: result.sourceUpdatedAt ?? archiveTime
     };
@@ -13480,7 +13616,7 @@ Error generating stack: ` + x.message + `
         continue;
       }
       if (buf) {
-        archiveHits.set(url, isoOfStamp(stamp));
+        archiveHits.set(url, { route: "archive", time: isoOfStamp(stamp) });
         try {
           window.localStorage.setItem(archiveCacheKey(url), stamp);
         } catch {}
@@ -13498,7 +13634,7 @@ Error generating stack: ` + x.message + `
             continue;
           const buf = await archiveGetFileRetry(url, stamp, signal, timeoutMs, true);
           if (buf) {
-            archiveHits.set(url, isoOfStamp(stamp));
+            archiveHits.set(url, { route: "archive", time: isoOfStamp(stamp) });
             try {
               window.localStorage.setItem(archiveCacheKey(url), stamp);
             } catch {}
@@ -13996,9 +14132,16 @@ Error generating stack: ` + x.message + `
         attempts: 1
       });
       const notices = parseWaterCsv(decodeWsdCsv(buf));
+      const hit = peekRouteHit(WSD_CSV_URL);
+      archiveHits.delete(WSD_CSV_URL);
       return {
-        data: { notices, route: "direct", archiveTime: null },
-        sourceUpdatedAt: null
+        data: {
+          notices,
+          route: hit?.route ?? "direct",
+          archiveTime: hit?.time ?? null
+        },
+        sourceUpdatedAt: hit?.time ?? null,
+        ...hit ? { route: hit.route, archiveTime: hit.time } : {}
       };
     } catch (e) {
       directError = e;
@@ -15019,7 +15162,12 @@ Error generating stack: ` + x.message + `
     const sailings = [...arrivals, ...departures].sort((a, b) => a.time.localeCompare(b.time));
     if (sailings.length === 0)
       throw new Error("Cross-boundary ferry list was empty");
-    return { data: { sailings }, sourceUpdatedAt: null };
+    return withArchiveRoute({ data: { sailings }, sourceUpdatedAt: null }, [
+      "https://www.mardep.gov.hk/e_files/en/opendata/arrival_en.csv",
+      "https://www.mardep.gov.hk/e_files/hk/opendata/arrival_tc.csv",
+      "https://www.mardep.gov.hk/e_files/en/opendata/depart_en.csv",
+      "https://www.mardep.gov.hk/e_files/hk/opendata/depart_tc.csv"
+    ]);
   }
   async function fetchFuel(signal) {
     const json = await fetchJson2("https://www.consumer.org.hk/pricewatch/oilwatch/opendata/oilprice.json", signal);
@@ -15553,10 +15701,10 @@ Error generating stack: ` + x.message + `
       throw new Error("URBTIX batch had no upcoming events");
     events.sort((a, b) => String(a.nextPerf ?? a.startDate).localeCompare(String(b.nextPerf ?? b.startDate)));
     const total = events.length;
-    return {
+    return withArchiveRoute({
       data: { batchDate, total, events: events.slice(0, 120) },
       sourceUpdatedAt: `${batchDate.slice(0, 4)}-${batchDate.slice(4, 6)}-${batchDate.slice(6, 8)}T00:00:00+08:00`
-    };
+    }, [`https://fs-open-1304240968.cos.ap-hongkong.myqcloud.com/prod/gprd/URBTIX_eventBatch_${batchDate}.xml`]);
   }
   async function fetchProgrammes(signal) {
     const buf = await fetchBytes("https://data.smartplay.lcsd.gov.hk/rest/cms/api/v1/publ/contents/open-data/activity-prog/file", signal, { timeoutMs: 60000, attempts: 1 });
@@ -15599,10 +15747,7 @@ Error generating stack: ` + x.message + `
     }));
     if (items.length === 0)
       throw new Error("No upcoming LCSD programmes in SmartPLAY file");
-    return {
-      data: { totalUpcoming: upcoming.length, items },
-      sourceUpdatedAt: null
-    };
+    return withArchiveRoute({ data: { totalUpcoming: upcoming.length, items }, sourceUpdatedAt: null }, ["https://data.smartplay.lcsd.gov.hk/rest/cms/api/v1/publ/contents/open-data/activity-prog/file"]);
   }
   async function fetchLibrary(signal) {
     const get = (url) => fetchText2(url, signal, { timeoutMs: 25000, attempts: 1 }).catch(() => "");
@@ -15788,7 +15933,7 @@ Error generating stack: ` + x.message + `
       throw new Error("C&SD tables returned no headline figures");
     }
     const fig = (r) => r && typeof r.figure === "number" ? r.figure : null;
-    return {
+    return withArchiveRoute({
       data: {
         cpi: cpiIndex.latest ? {
           period: cpiIndex.latest.period,
@@ -15821,7 +15966,12 @@ Error generating stack: ` + x.message + `
         } : null
       },
       sourceUpdatedAt: null
-    };
+    }, [
+      "https://www.censtatd.gov.hk/api/get.php?id=510-60001&lang=en&full_series=1",
+      "https://www.censtatd.gov.hk/api/get.php?id=510-60002&lang=en&full_series=1",
+      "https://www.censtatd.gov.hk/api/get.php?id=210-06101&lang=en&full_series=1",
+      "https://www.censtatd.gov.hk/api/get.php?id=110-01001&lang=en&full_series=1"
+    ]);
   }
   async function fetchHealthX(signal) {
     const get = (url) => fetchText2(url, signal, { timeoutMs: 25000, attempts: 1 }).catch(() => "");
@@ -15993,10 +16143,10 @@ Error generating stack: ` + x.message + `
             chargers: chargers.slice(0, 12)
           };
         });
-        return {
+        return withArchiveRoute({
           data: { total: json.data?.totalSearchResult ?? rows.length, stations },
           sourceUpdatedAt: latestUpdate
-        };
+        }, [url]);
       } catch (e) {
         lastError = e instanceof Error ? e.message : String(e);
       }
@@ -16714,7 +16864,12 @@ Error generating stack: ` + x.message + `
     "vacancies",
     "property",
     "healthx",
-    "facilities"
+    "facilities",
+    "crossferry",
+    "stats",
+    "urbtix",
+    "programmes",
+    "clpev"
   ]);
   var ARCHIVE_BATCH_MAX = 3;
   var archiveBatchActive = 0;
@@ -17089,7 +17244,7 @@ Error generating stack: ` + x.message + `
     border: ["scores", "boundary", "ferry", "fx", "departure", "traffic", "driving", "parking", "weather", "rain", "aqhi", "facilities", "ae", "ev", "water", "outdoors", "food", "beach", "health", "holidays", "briefing", "compare", "trends", "culture", "press", "jobs", "prices"],
     medical: ["ae", "health", "facilities", "aqhi", "weather", "rain", "food", "traffic", "parking", "boundary", "driving", "departure", "water", "outdoors", "ev", "beach", "holidays", "scores", "briefing", "compare", "trends", "culture", "prices", "ferry", "press", "jobs", "fx"]
   };
-  var VERSION = "v20270101c";
+  var VERSION = "v20270101d";
   var STALE_AFTER_MINUTES = {
     weather: 20,
     rain: 25,
@@ -19609,7 +19764,7 @@ Error generating stack: ` + x.message + `
       children: [
         /* @__PURE__ */ jsx_runtime2.jsx("p", {
           className: "text-sm text-[var(--dim)]",
-          children: data.route === "archive" ? L(`水務署暫停供水通告（原檔每五分鐘更新）。水務署主機暫時連唔上，現顯示 DATA.GOV.HK 歷史檔案最新版本（${fmtTime(data.archiveTime, lang)}），唔係即時；現正停水／未開始嘅排最前。摘要只會喺影響你儲存地區時先提醒。`, `Water Supplies Department suspension notices (source file updates every 5 minutes). The WSD host is currently unreachable, so this shows the latest DATA.GOV.HK Historical Archive version (${fmtTime(data.archiveTime, lang)}) — not real-time. Current/upcoming suspensions are listed first. The summary only flags notices affecting your saved districts.`) : L("水務署暫停供水通告，每五分鐘更新。現正停水／未開始嘅排最前。摘要只會喺影響你儲存地區時先提醒。", "Water Supplies Department suspension notices, updated every 5 minutes. Current/upcoming suspensions are listed first. The summary only flags notices affecting your saved districts.")
+          children: data.route === "snapshot" ? L(`水務署暫停供水通告（原檔每五分鐘更新）。現顯示 GitHub 快照版本（${fmtTime(data.archiveTime, lang)}），唔係即時；現正停水／未開始嘅排最前。摘要只會喺影響你儲存地區時先提醒。`, `Water Supplies Department suspension notices (source file updates every 5 minutes). This shows the GitHub snapshot version (${fmtTime(data.archiveTime, lang)}) — not real-time. Current/upcoming suspensions are listed first. The summary only flags notices affecting your saved districts.`) : data.route === "archive" ? L(`水務署暫停供水通告（原檔每五分鐘更新）。水務署主機暫時連唔上，現顯示 DATA.GOV.HK 歷史檔案最新版本（${fmtTime(data.archiveTime, lang)}），唔係即時；現正停水／未開始嘅排最前。摘要只會喺影響你儲存地區時先提醒。`, `Water Supplies Department suspension notices (source file updates every 5 minutes). The WSD host is currently unreachable, so this shows the latest DATA.GOV.HK Historical Archive version (${fmtTime(data.archiveTime, lang)}) — not real-time. Current/upcoming suspensions are listed first. The summary only flags notices affecting your saved districts.`) : L("水務署暫停供水通告，每五分鐘更新。現正停水／未開始嘅排最前。摘要只會喺影響你儲存地區時先提醒。", "Water Supplies Department suspension notices, updated every 5 minutes. Current/upcoming suspensions are listed first. The summary only flags notices affecting your saved districts.")
         }),
         /* @__PURE__ */ jsx_runtime2.jsx("p", {
           className: "mt-1 text-sm font-medium",
@@ -25126,7 +25281,7 @@ Error generating stack: ` + x.message + `
                         " (",
                         ageLabel(result.fetchedAt, lang),
                         ")",
-                        result.route === "archive" ? ` · ${L(`經歷史檔案（快照 ${fmtTime(result.archiveTime ?? null, lang)}），唔係即時`, `via Historical Archive (snapshot ${fmtTime(result.archiveTime ?? null, lang)}), not real-time`)}` : "",
+                        result.route === "snapshot" ? ` · ${L(`經 GitHub 快照（${fmtTime(result.archiveTime ?? null, lang)}），唔係即時`, `via GitHub snapshot (${fmtTime(result.archiveTime ?? null, lang)}), not real-time`)}` : result.route === "archive" ? ` · ${L(`經歷史檔案（快照 ${fmtTime(result.archiveTime ?? null, lang)}），唔係即時`, `via Historical Archive (snapshot ${fmtTime(result.archiveTime ?? null, lang)}), not real-time`)}` : "",
                         result.error ? ` · ${errorText(lang, result.error)}` : ""
                       ]
                     }),
@@ -28020,7 +28175,7 @@ ${xrefAt}
                     const pinned = favourites.pinnedCards.includes(card);
                     const stale = dash ? mostStaleSource(sources.map((source) => ({
                       source,
-                      fetchedAt: dash[source].route === "archive" ? dash[source].archiveTime ?? dash[source].fetchedAt : dash[source].fetchedAt
+                      fetchedAt: dash[source].route === "archive" || dash[source].route === "snapshot" ? dash[source].archiveTime ?? dash[source].fetchedAt : dash[source].fetchedAt
                     }))) : null;
                     const body = dash ? cardBody(card) : null;
                     const cardPending = sources.some((source) => pendingSources.has(source));
@@ -28163,10 +28318,10 @@ ${xrefAt}
                                   " (",
                                   ageLabel(result?.fetchedAt ?? null, lang),
                                   ")",
-                                  result?.route === "archive" && /* @__PURE__ */ jsx_runtime8.jsxs(jsx_runtime8.Fragment, {
+                                  (result?.route === "archive" || result?.route === "snapshot") && /* @__PURE__ */ jsx_runtime8.jsxs(jsx_runtime8.Fragment, {
                                     children: [
                                       /* @__PURE__ */ jsx_runtime8.jsx("br", {}),
-                                      L(`經 DATA.GOV.HK 歷史檔案取得（快照 ${fmtTime(result.archiveTime ?? null, lang)}），唔係即時`, `Via DATA.GOV.HK Historical Archive (snapshot ${fmtTime(result.archiveTime ?? null, lang)}) — not real-time`)
+                                      result.route === "snapshot" ? L(`經 GitHub 快照取得（${fmtTime(result.archiveTime ?? null, lang)}），唔係即時`, `Via GitHub snapshot (${fmtTime(result.archiveTime ?? null, lang)}) — not real-time`) : L(`經 DATA.GOV.HK 歷史檔案取得（快照 ${fmtTime(result.archiveTime ?? null, lang)}），唔係即時`, `Via DATA.GOV.HK Historical Archive (snapshot ${fmtTime(result.archiveTime ?? null, lang)}) — not real-time`)
                                     ]
                                   }),
                                   result?.error ? ` · ! ${errorText(lang, result.error)}` : ""
@@ -28317,8 +28472,8 @@ ${xrefAt}
       {
         title: { zh: "呢個係咩", en: "What this is" },
         body: {
-          zh: `全港即時生活儀表板 GitHub 版（${VERSION}），係 Muse 版嘅原樣移植。所有卡用 DATA.GOV.HK／政府部門開放數據，由你部裝置嘅瀏覽器直接擷取，唔經任何伺服器；設定、上次成功資料同趨勢快照只存喺裝置 localStorage。個別來源如果唔容許瀏覽器跨站擷取（CORS），會先試經 DATA.GOV.HK 歷史檔案攞同一份官方檔案嘅最新快照，卡底標明快照時間，唔係即時；口岸排隊快照超過一小時、路邊位空位唔係今日快照嗰陣會寧願唔顯示數字。救唔到嘅來源（跨境渡輪、康體活動、統計處數字、城市售票網、中電充電站）嗰張卡會老實顯示更新失敗同上次資料，唔會扮有數據。地圖係示意圖：圖釘喺真座標、無街道底圖，路線連結照開 Google Maps。開啟嗰陣畫面即刻顯示：有上次資料會先出上次資料（標明擷取時間），跟住逐個來源一路擷取一路顯示，唔使等最慢嗰個；摘要上面有「已載入 X/Y 個來源」進度，未載入嘅部分會講明，唔會當作正常。某個來源失敗嗰陣，嗰張卡顯示上次成功資料並標明，其餘卡照常。開啟期間約每 5 分鐘自動更新，每張卡可以逐張重試；趨勢快照喺開啟／更新嗰陣記錄，最多每 15 分鐘一次，唔會通知你。更新（手動、自動、逐卡重試）同樣逐個來源原地換入，保留上次資料同捲動位置，只顯示「載入中／更新中」徽章，唔會清空畫面；載入期間可以捲動、切換語言／字體／情境，唔會中斷載入。頂部係精簡單行 header，分享／地圖／自訂主頁／數據健康喺下面可橫向捲動嘅按鈕列。`,
-          en: `The Hong Kong Live Dashboard GitHub version (${VERSION}), an identical port of the Muse version. All cards use DATA.GOV.HK / department open data, fetched directly by your browser with no server in between; settings, last-good data and trend snapshots live only in this device’s localStorage. If a source does not allow browser cross-origin fetching (CORS), the same official file is fetched as the latest DATA.GOV.HK Historical Archive snapshot instead, labelled with its snapshot time in the card footer — not real-time; boundary queues older than an hour and on-street vacancies that are not today's snapshot are suppressed rather than shown. Sources with no archive route (cross-boundary ferries, SmartPLAY programmes, C&SD statistics, URBTIX, CLP chargers) honestly show the update failure and last good data instead of faking figures. The map is schematic: pins at real coordinates with no street base map; route links still open Google Maps. On open the page shows immediately: last good data first when there is any (labelled with its fetched time), then each source loads and displays one by one — no waiting for the slowest. A “X of Y sources loaded” progress line sits above the summary, and parts still loading are named, never treated as normal. If one source fails, its card shows the last good data with a badge while the rest keep working. Auto-refreshes about every 5 minutes while open, each card can be retried individually, and trend snapshots are recorded on open/refresh, at most every 15 minutes, without notifying you. Every refresh (manual, automatic, per-card retry) swaps sources in one by one, keeping last good data and your scroll position — only a Loading/Updating badge shows; the screen never blanks. You can scroll and switch language, font or scenario while loading continues. The header is a slim single row; Share / Map / Customise / Data health live in the horizontally scrollable chip row below it.`
+          zh: `全港即時生活儀表板 GitHub 版（${VERSION}），係 Muse 版嘅原樣移植。所有卡用 DATA.GOV.HK／政府部門開放數據，由你部裝置嘅瀏覽器直接擷取，唔經任何伺服器；設定、上次成功資料同趨勢快照只存喺裝置 localStorage。個別來源如果唔容許瀏覽器跨站擷取（CORS），會經 GitHub 快照鏡像攞同一份官方檔案（GitHub Actions 每 15 分鐘喺伺服器端擷取一次，慢來源按其更新頻率），卡底標明快照時間，唔係即時；快照攞唔到先至試 DATA.GOV.HK 歷史檔案同直連。口岸排隊快照超過一小時、路邊位空位唔係今日快照嗰陣會寧願唔顯示數字。連快照都攞唔到嘅來源（例如中電充電站 API 回傳 403、水務署主機連唔上時嘅停水通告）嗰張卡會老實顯示更新失敗同上次資料，唔會扮有數據。地圖係示意圖：圖釘喺真座標、無街道底圖，路線連結照開 Google Maps。開啟嗰陣畫面即刻顯示：有上次資料會先出上次資料（標明擷取時間），跟住逐個來源一路擷取一路顯示，唔使等最慢嗰個；摘要上面有「已載入 X/Y 個來源」進度，未載入嘅部分會講明，唔會當作正常。某個來源失敗嗰陣，嗰張卡顯示上次成功資料並標明，其餘卡照常。開啟期間約每 5 分鐘自動更新，每張卡可以逐張重試；趨勢快照喺開啟／更新嗰陣記錄，最多每 15 分鐘一次，唔會通知你。更新（手動、自動、逐卡重試）同樣逐個來源原地換入，保留上次資料同捲動位置，只顯示「載入中／更新中」徽章，唔會清空畫面；載入期間可以捲動、切換語言／字體／情境，唔會中斷載入。頂部係精簡單行 header，分享／地圖／自訂主頁／數據健康喺下面可橫向捲動嘅按鈕列。`,
+          en: `The Hong Kong Live Dashboard GitHub version (${VERSION}), an identical port of the Muse version. All cards use DATA.GOV.HK / department open data, fetched directly by your browser with no server in between; settings, last-good data and trend snapshots live only in this device’s localStorage. If a source does not allow browser cross-origin fetching (CORS), the same official file is served from a GitHub snapshot mirror instead (GitHub Actions fetches it server-side every 15 minutes; slow sources at their own cadence), labelled with its snapshot time in the card footer — not real-time; the DATA.GOV.HK Historical Archive and a direct fetch remain fallbacks. Boundary queues older than an hour and on-street vacancies that are not today's snapshot are suppressed rather than shown. Sources even the snapshot cannot reach (e.g. the CLP charger API returning 403, or water notices while the WSD host is unreachable) honestly show the update failure and last good data instead of faking figures. The map is schematic: pins at real coordinates with no street base map; route links still open Google Maps. On open the page shows immediately: last good data first when there is any (labelled with its fetched time), then each source loads and displays one by one — no waiting for the slowest. A “X of Y sources loaded” progress line sits above the summary, and parts still loading are named, never treated as normal. If one source fails, its card shows the last good data with a badge while the rest keep working. Auto-refreshes about every 5 minutes while open, each card can be retried individually, and trend snapshots are recorded on open/refresh, at most every 15 minutes, without notifying you. Every refresh (manual, automatic, per-card retry) swaps sources in one by one, keeping last good data and your scroll position — only a Loading/Updating badge shows; the screen never blanks. You can scroll and switch language, font or scenario while loading continues. The header is a slim single row; Share / Map / Customise / Data health live in the horizontally scrollable chip row below it.`
         }
       },
       {
@@ -28352,8 +28507,8 @@ ${xrefAt}
       {
         title: { zh: "停水、交通消息、食物警報", en: "Water, traffic news, food alerts" },
         body: {
-          zh: "水務署停水通告原檔每 5 分鐘更新，只喺影響你儲存地區時先喺摘要提醒，其餘時間可搜尋。水務署主機連唔上嗰陣，卡會自動改用 DATA.GOV.HK 歷史檔案最新版本並標明檔案時間，唔會扮即時。特別交通消息係運輸署原文，最新排最前。食物警報嚟自食安中心，㩒「標記已睇」之後新增嘅會標「新增」。",
-          en: "WSD suspension notices (source file updates every 5 minutes) only appear in the summary when they affect your saved district; otherwise they are searchable. If the WSD host is unreachable, the card automatically uses the latest DATA.GOV.HK Historical Archive version and labels its archive time — never passed off as real-time. Special traffic news is the Transport Department's verbatim text, newest first. Food alerts come from the Centre for Food Safety; after Mark as seen, newer alerts are flagged NEW."
+          zh: "水務署停水通告原檔每 5 分鐘更新，只喺影響你儲存地區時先喺摘要提醒，其餘時間可搜尋。水務署主機連唔上嗰陣，卡會自動改用 GitHub 快照／DATA.GOV.HK 歷史檔案最新版本並標明時間，唔會扮即時。特別交通消息係運輸署原文，最新排最前。食物警報嚟自食安中心，㩒「標記已睇」之後新增嘅會標「新增」。",
+          en: "WSD suspension notices (source file updates every 5 minutes) only appear in the summary when they affect your saved district; otherwise they are searchable. If the WSD host is unreachable, the card automatically uses the latest GitHub snapshot / DATA.GOV.HK Historical Archive version and labels its time — never passed off as real-time. Special traffic news is the Transport Department's verbatim text, newest first. Food alerts come from the Centre for Food Safety; after Mark as seen, newer alerts are flagged NEW."
         }
       },
       {
