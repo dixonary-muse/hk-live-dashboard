@@ -249,7 +249,7 @@ export function fetchSource(source: SourceId, signal: AbortSignal): Promise<Sour
 }
 
 async function fetchText(url: string, signal: AbortSignal): Promise<string> {
-  // Same-origin snapshot mirror first (v20270101e): AQHI + boundary
+  // Same-origin snapshot mirror first (hk-live-data repo): AQHI + boundary
   // live in this file's verbatim server fetchText, which bypassed the
   // mirror wiring in feeds.ts fetchBytes — mirror, then archive/direct
   // below, same as fetchBytes.

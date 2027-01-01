@@ -89,9 +89,11 @@ export async function fetchBytes(
   signal: AbortSignal,
   opts: { timeoutMs?: number; attempts?: number } = {},
 ): Promise<ArrayBuffer> {
-  // Same-origin snapshot mirror first (v20270101e): files whose hosts
-  // block browser fetches are mirrored into data/ by GitHub Actions
-  // every 15 minutes (tools/snapshot.mjs). Then the Historical Archive
+  // Same-origin snapshot mirror first (v20270101f): files whose hosts
+  // block browser fetches are mirrored by GitHub Actions every
+  // 15 minutes into the hk-live-data repo (tools/snapshot.mjs there;
+  // ./data/ is the legacy in-repo mirror, kept as fallback until the
+  // cleanup commit removes it). Then the Historical Archive
   // route, then a direct attempt (freshest if the host ever allows
   // browser fetches). Same bytes, same parsers — only the route is a
   // platform adaptation, labelled with the snapshot time.
@@ -163,10 +165,14 @@ export async function fetchJson2<T>(url: string, signal: AbortSignal): Promise<T
  * 200 + ACAO), so blocked files are mirrored same-origin instead:
  * GitHub Actions runs tools/snapshot.mjs every 15 minutes, fetching
  * the raw official files server-side into data/<key> plus
- * data/manifest.json (per-file fetchedAt/status/bytes). The client
- * fetches data/<key> first and labels the snapshot time
+ * data/manifest.json (per-file fetchedAt/status/bytes). Since
+ * v20270101f the mirror lives in its own repo (hk-live-data, same
+ * dixonary-muse.github.io origin) so the ~96 snapshot commits a day
+ * stay out of this code repo; the legacy ./data/ mirror in this repo
+ * remains a fallback until its cleanup commit. The client fetches
+ * the freshest available snapshot first and labels its time
  * (經 GitHub 快照取得，唔係即時); archive and direct remain fallbacks.
- * Keys must match tools/snapshot.mjs. */
+ * Keys must match tools/snapshot.mjs in hk-live-data. */
 export const MIRROR_KEYS: Record<string, string> = {
   "https://www.aqhi.gov.hk/epd/ddata/html/out/aqhi_ind_rss_ChT.xml": "aqhi-cht.xml",
   "https://www.aqhi.gov.hk/epd/ddata/html/out/aqhi_ind_rss_Eng.xml": "aqhi-eng.xml",
@@ -237,12 +243,28 @@ interface MirrorManifest {
   >;
 }
 
-let mirrorManifestPromise: Promise<MirrorManifest | null> | null = null;
-function loadMirrorManifest(): Promise<MirrorManifest | null> {
-  if (!mirrorManifestPromise) {
-    mirrorManifestPromise = (async () => {
+/* Mirror bases in preference order: the hk-live-data repo (same
+ * origin) first, then this repo's legacy ./data/. The freshest
+ * manifest entry wins, so a stalled loop on either side falls back
+ * to the other instead of serving older data. */
+const MIRROR_BASES: string[] = [
+  "https://dixonary-muse.github.io/hk-live-data/data/",
+];
+
+function mirrorBases(): string[] {
+  return [...MIRROR_BASES, new URL("data/", window.location.href).href];
+}
+
+const mirrorManifestPromises = new Map<
+  string,
+  Promise<MirrorManifest | null>
+>();
+function loadMirrorManifest(base: string): Promise<MirrorManifest | null> {
+  let promise = mirrorManifestPromises.get(base);
+  if (!promise) {
+    promise = (async () => {
       try {
-        const res = await fetch(new URL("data/manifest.json", window.location.href), {
+        const res = await fetch(new URL("manifest.json", base), {
           cache: "no-store",
           signal: AbortSignal.timeout(15_000),
         });
@@ -252,13 +274,14 @@ function loadMirrorManifest(): Promise<MirrorManifest | null> {
         return null;
       }
     })();
+    mirrorManifestPromises.set(base, promise);
     // A failed manifest load should not poison the whole session:
     // allow the next refresh round to try again.
-    mirrorManifestPromise.then((m) => {
-      if (!m) mirrorManifestPromise = null;
+    promise.then((m) => {
+      if (!m) mirrorManifestPromises.delete(base);
     });
   }
-  return mirrorManifestPromise;
+  return promise;
 }
 
 export async function fetchViaMirror(
@@ -268,28 +291,39 @@ export async function fetchViaMirror(
 ): Promise<ArrayBuffer> {
   const key = mirrorKeyFor(url);
   if (!key) throw new Error(`No snapshot mirror for ${url}`);
-  const manifest = await loadMirrorManifest();
-  const entry = manifest?.files?.[key];
-  if (!entry || entry.status === "error" || !entry.fetchedAt) {
+  const bases = mirrorBases();
+  const manifests = await Promise.all(bases.map(loadMirrorManifest));
+  const candidates = bases
+    .map((base, i) => ({ base, entry: manifests[i]?.files?.[key] }))
+    .filter(
+      (c): c is { base: string; entry: NonNullable<typeof c.entry> } =>
+        Boolean(c.entry && c.entry.status !== "error" && c.entry.fetchedAt),
+    )
+    .sort((a, b) =>
+      String(b.entry.fetchedAt).localeCompare(String(a.entry.fetchedAt)),
+    );
+  if (candidates.length === 0) {
     throw new Error(`no snapshot for ${key}`);
   }
   const timeoutMs = Math.max(opts.timeoutMs ?? FETCH_TIMEOUT_MS, 30_000);
   let lastError: unknown = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const res = await fetch(new URL(`data/${key}`, window.location.href), {
-        cache: "no-store",
-        signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status} for data/${key}`);
-      const buf = await res.arrayBuffer();
-      if (buf.byteLength === 0) throw new Error(`empty snapshot data/${key}`);
-      archiveHits.set(url, { route: "snapshot", time: entry.fetchedAt });
-      return buf;
-    } catch (e) {
-      lastError = e;
-      if (signal.aborted) throw e;
-      if (attempt === 0) await new Promise((r) => setTimeout(r, 800));
+  for (const { base, entry } of candidates) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(new URL(key, base), {
+          cache: "no-store",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status} for ${base}${key}`);
+        const buf = await res.arrayBuffer();
+        if (buf.byteLength === 0) throw new Error(`empty snapshot ${base}${key}`);
+        archiveHits.set(url, { route: "snapshot", time: entry.fetchedAt! });
+        return buf;
+      } catch (e) {
+        lastError = e;
+        if (signal.aborted) throw e;
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 800));
+      }
     }
   }
   throw lastError instanceof Error ? lastError : new Error(`snapshot fetch failed for ${key}`);
