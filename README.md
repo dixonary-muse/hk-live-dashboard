@@ -2,9 +2,9 @@
 
 **▶ 開啟 App / Open the app: https://dixonary-muse.github.io/hk-live-dashboard/**
 
-天氣、降雨臨近預報、AQHI、急症室等候、口岸排隊、停車場空位、交通消息、行車時間、CCTV、停水、渡輪、附近設施、文化節目、政府新聞、職位空缺、樓市同經濟數據——40 個 DATA.GOV.HK／政府部門開放數據來源，一版睇晒，中英文介面。唔使安裝，手機瀏覽器直接開就用得；亦可以安裝做 PWA。版本 v20270101a。
+天氣、降雨臨近預報、AQHI、急症室等候、口岸排隊、停車場空位、交通消息、行車時間、CCTV、停水、渡輪、附近設施、文化節目、政府新聞、職位空缺、樓市同經濟數據——40 個 DATA.GOV.HK／政府部門開放數據來源，一版睇晒，中英文介面。唔使安裝，手機瀏覽器直接開就用得；亦可以安裝做 PWA。版本 v20270101b。
 
-Weather, rainfall nowcast, AQHI, A&E waits, boundary queues, parking vacancies, traffic news, journey times, CCTV, water suspensions, ferries, nearby facilities, cultural programmes, government press releases, vacancies, property and economic data — 40 DATA.GOV.HK / department open-data sources on one page, bilingual Chinese/English. No installation needed; it can also be installed as a PWA. Version v20270101a.
+Weather, rainfall nowcast, AQHI, A&E waits, boundary queues, parking vacancies, traffic news, journey times, CCTV, water suspensions, ferries, nearby facilities, cultural programmes, government press releases, vacancies, property and economic data — 40 DATA.GOV.HK / department open-data sources on one page, bilingual Chinese/English. No installation needed; it can also be installed as a PWA. Version v20270101b.
 
 呢個 GitHub 版係 Muse 版 v2026.12.31-12 嘅原樣移植：介面、版面、卡片、文字、預設值同數據正規化完全一樣，唔係重新實作。分別只限平台層面：Muse 版經伺服器擷取數據，GitHub 版由你部裝置嘅瀏覽器直接擷取官方來源；快照、設定同趨勢記錄存喺裝置 localStorage；地圖改用示意圖釘圖（真座標、無街道底圖，路線連結照開 Google Maps）；PWA manifest／圖示、CSP／referrer、service worker、安全區間距同 GitHub 版本號格式。
 
@@ -66,6 +66,6 @@ No server, no account, no tracking. Your browser fetches directly from the offic
 
 ## 開發 · Development
 
-`main` 分支係 minified 發佈版（`assets/app.js`、`assets/style.css` 經 esbuild minify，其餘檔案原樣）；`source` 分支係可讀源碼：`src/` 入面係由 Muse 版移植嘅 TypeScript/React 代碼（UI 模組原樣，`api.ts` 係 localStorage 本地數據層，`fetchers-core.ts`／`feeds.ts` 係擷取器，`types.ts` 係數據形狀，`mapviewer.tsx` 係示意地圖），`src/build.mjs` 用 Bun 打包成可讀 `assets/app.js` + `assets/style.css`。版本 v20270101a。
+`main` 分支係 minified 發佈版（`assets/app.js`、`assets/style.css` 經 esbuild minify，其餘檔案原樣）；`source` 分支係可讀源碼：`src/` 入面係由 Muse 版移植嘅 TypeScript/React 代碼（UI 模組原樣，`api.ts` 係 localStorage 本地數據層，`fetchers-core.ts`／`feeds.ts` 係擷取器，`types.ts` 係數據形狀，`mapviewer.tsx` 係示意地圖），`src/build.mjs` 用 Bun 打包成可讀 `assets/app.js` + `assets/style.css`。版本 v20270101b。
 
-The `main` branch is the minified published build (`assets/app.js` and `assets/style.css` minified with esbuild, everything else verbatim); the `source` branch is the readable source: `src/` holds the TypeScript/React code ported from the Muse version (UI modules unchanged, `api.ts` the localStorage data layer, `fetchers-core.ts`/`feeds.ts` the fetchers, `types.ts` the data shapes, `mapviewer.tsx` the schematic map), and `src/build.mjs` bundles it with Bun into the readable `assets/app.js` + `assets/style.css`. Version v20270101a.
+The `main` branch is the minified published build (`assets/app.js` and `assets/style.css` minified with esbuild, everything else verbatim); the `source` branch is the readable source: `src/` holds the TypeScript/React code ported from the Muse version (UI modules unchanged, `api.ts` the localStorage data layer, `fetchers-core.ts`/`feeds.ts` the fetchers, `types.ts` the data shapes, `mapviewer.tsx` the schematic map), and `src/build.mjs` bundles it with Bun into the readable `assets/app.js` + `assets/style.css`. Version v20270101b.
