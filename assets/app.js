@@ -13293,7 +13293,7 @@ Error generating stack: ` + x.message + `
       h = (h << 5) + h + url.charCodeAt(i) >>> 0;
     return `hk-live-dashboard-archive-${h.toString(36)}`;
   }
-  var ARCHIVE_MAX_CONCURRENT = 6;
+  var ARCHIVE_MAX_CONCURRENT = 3;
   var archiveActive = 0;
   var archiveWaiters = [];
   async function archiveAcquire(signal, priority) {
@@ -13356,21 +13356,99 @@ Error generating stack: ` + x.message + `
     }
     return buf;
   }
+  function isRetryableArchiveError(e) {
+    if (e instanceof Error) {
+      const m = /^HTTP (\d+) from app\.data\.gov\.hk$/.exec(e.message);
+      if (m) {
+        const status = Number(m[1]);
+        return status === 429 || status >= 500;
+      }
+    }
+    return true;
+  }
+  var archiveSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function archiveGetFileRetry(url, stamp, signal, timeoutMs = FETCH_TIMEOUT_MS, priority = false) {
+    let lastError = null;
+    for (let attempt = 0;attempt < 3; attempt++) {
+      try {
+        return await archiveGetFile(url, stamp, signal, timeoutMs, priority);
+      } catch (e) {
+        if (signal.aborted)
+          throw e;
+        lastError = e;
+        if (!isRetryableArchiveError(e) || attempt === 2)
+          throw e;
+        await archiveSleep(attempt === 0 ? 1000 : 3000);
+        if (signal.aborted)
+          throw e;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error("Archive get-file failed");
+  }
+  function normalizeArchiveStamp(value) {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      value = String(Math.trunc(value));
+    }
+    if (typeof value !== "string")
+      return null;
+    const dashed = /(\d{8})-(\d{4})/.exec(value);
+    if (dashed)
+      return `${dashed[1]}-${dashed[2]}`;
+    const bare = /^(\d{8})(\d{4})$/.exec(value.trim());
+    if (bare)
+      return `${bare[1]}-${bare[2]}`;
+    const inUrl = /[?&]time=(\d{8})-?(\d{4})/.exec(value);
+    if (inUrl)
+      return `${inUrl[1]}-${inUrl[2]}`;
+    return null;
+  }
+  function parseArchiveVersionStamps(payload) {
+    const stamps = new Set;
+    const add = (v) => {
+      const stamp = normalizeArchiveStamp(v);
+      if (stamp)
+        stamps.add(stamp);
+    };
+    const addEntry = (v) => {
+      if (v && typeof v === "object") {
+        const o = v;
+        add(o.timestamp);
+        add(o.url);
+        add(o.filename);
+      } else {
+        add(v);
+      }
+    };
+    if (payload && typeof payload === "object") {
+      const o = payload;
+      if (Array.isArray(o.timestamps))
+        o.timestamps.forEach(addEntry);
+      if (Array.isArray(o["data-files"]))
+        o["data-files"].forEach(addEntry);
+      addEntry(o["latest-file-before"]);
+      addEntry(o["latest-file-before-start-date"]);
+      add(o["latest-doc-date-before-start-date"]);
+    }
+    return [...stamps].sort();
+  }
   async function archiveListVersions(url, day, signal) {
     let lastError = null;
-    for (let attempt = 0;attempt < 2; attempt++) {
+    for (let attempt = 0;attempt < 3; attempt++) {
       try {
         const { status, buf } = await archiveRequest(`https://app.data.gov.hk/v1/historical-archive/list-file-versions?start=${day}&end=${day}&url=${encodeURIComponent(url)}`, signal, FETCH_TIMEOUT_MS, true);
         if (status < 200 || status >= 300) {
           throw new Error(`HTTP ${status} from app.data.gov.hk`);
         }
-        return JSON.parse(new TextDecoder("utf-8").decode(buf));
+        return parseArchiveVersionStamps(JSON.parse(new TextDecoder("utf-8").decode(buf)));
       } catch (e) {
         lastError = e;
         if (signal.aborted)
           throw e;
-        if (attempt === 0)
-          await new Promise((r) => setTimeout(r, 600));
+        if (!isRetryableArchiveError(e) || attempt === 2)
+          throw e;
+        await archiveSleep(attempt === 0 ? 1000 : 3000);
+        if (signal.aborted)
+          throw e;
       }
     }
     throw lastError instanceof Error ? lastError : new Error("Archive version list failed");
@@ -13387,14 +13465,14 @@ Error generating stack: ` + x.message + `
     try {
       const cached = window.localStorage.getItem(archiveCacheKey(url));
       if (cached && /^\d{8}-\d{4}$/.test(cached) && !candidates.includes(cached)) {
-        candidates.push(cached);
+        candidates.splice(Math.min(2, candidates.length), 0, cached);
       }
     } catch {}
     let lastError = null;
-    for (const stamp of candidates.slice(0, 10)) {
+    for (const stamp of candidates.slice(0, 6)) {
       let buf = null;
       try {
-        buf = await archiveGetFile(url, stamp, signal, timeoutMs);
+        buf = await archiveGetFileRetry(url, stamp, signal, timeoutMs);
       } catch (e) {
         if (signal.aborted)
           throw e;
@@ -13414,21 +13492,19 @@ Error generating stack: ` + x.message + `
       try {
         const d = hkParts(new Date(now.getTime() + offset * 86400 * 1000));
         const day = `${d.y}${pad2(d.m)}${pad2(d.day)}`;
-        const versions = await archiveListVersions(url, day, signal);
-        const stamps = [
-          ...versions.timestamps ?? [],
-          versions["latest-file-before-start-date"]?.timestamp ?? ""
-        ].filter((s) => /^\d{8}-\d{4}$/.test(s)).sort();
-        const latest = stamps.at(-1);
-        if (!latest)
-          continue;
-        const buf = await archiveGetFile(url, latest, signal, timeoutMs, true);
-        if (buf) {
-          archiveHits.set(url, isoOfStamp(latest));
-          try {
-            window.localStorage.setItem(archiveCacheKey(url), latest);
-          } catch {}
-          return buf;
+        const stamps = await archiveListVersions(url, day, signal);
+        for (const stamp of stamps.slice(-3).reverse()) {
+          if (misses.has(stamp))
+            continue;
+          const buf = await archiveGetFileRetry(url, stamp, signal, timeoutMs, true);
+          if (buf) {
+            archiveHits.set(url, isoOfStamp(stamp));
+            try {
+              window.localStorage.setItem(archiveCacheKey(url), stamp);
+            } catch {}
+            return buf;
+          }
+          misses.add(stamp);
         }
       } catch (e) {
         if (signal.aborted)
@@ -13935,15 +14011,11 @@ Error generating stack: ` + x.message + `
       try {
         const d = hkDateParts(offset);
         const day = `${d.y}${pad(d.m)}${pad(d.d)}`;
-        const versions = await archiveListVersions(WSD_CSV_URL, day, signal);
-        const stamps = [
-          ...versions.timestamps ?? [],
-          versions["latest-file-before-start-date"]?.timestamp ?? ""
-        ].filter((s) => /^\d{8}-\d{4}$/.test(s)).sort();
+        const stamps = await archiveListVersions(WSD_CSV_URL, day, signal);
         const latest = stamps.at(-1);
         if (!latest)
           throw new Error(`No archived water file for ${day}`);
-        const buf = await archiveGetFile(WSD_CSV_URL, latest, signal, FETCH_TIMEOUT_MS, true);
+        const buf = await archiveGetFileRetry(WSD_CSV_URL, latest, signal, FETCH_TIMEOUT_MS, true);
         if (!buf)
           throw new Error(`No archived water file for ${day}`);
         const notices = parseWaterCsv(decodeWsdCsv(buf));
@@ -16620,13 +16692,79 @@ Error generating stack: ` + x.message + `
     persistTrends();
   }
   var inFlightBySource = new Map;
+  var ARCHIVE_PRIORITY_SOURCES = new Set([
+    "aqhi",
+    "rain",
+    "wind",
+    "outdoors",
+    "pollutants"
+  ]);
+  var ARCHIVE_BATCH_SOURCES = new Set([
+    ...ARCHIVE_PRIORITY_SOURCES,
+    "boundary",
+    "street",
+    "water",
+    "food",
+    "beach",
+    "holidays",
+    "fuel",
+    "pricewatch",
+    "culture",
+    "press",
+    "vacancies",
+    "property",
+    "healthx",
+    "facilities"
+  ]);
+  var ARCHIVE_BATCH_MAX = 3;
+  var archiveBatchActive = 0;
+  var archiveBatchWaiters = [];
+  async function archiveBatchAcquire(source) {
+    if (!ARCHIVE_BATCH_SOURCES.has(source))
+      return;
+    if (archiveBatchActive < ARCHIVE_BATCH_MAX) {
+      archiveBatchActive++;
+      return;
+    }
+    const priority = ARCHIVE_PRIORITY_SOURCES.has(source);
+    await new Promise((resolve) => {
+      const entry = {
+        priority,
+        grant: () => {
+          archiveBatchActive++;
+          resolve();
+        }
+      };
+      if (priority) {
+        const firstNormal = archiveBatchWaiters.findIndex((w) => !w.priority);
+        if (firstNormal === -1)
+          archiveBatchWaiters.push(entry);
+        else
+          archiveBatchWaiters.splice(firstNormal, 0, entry);
+      } else {
+        archiveBatchWaiters.push(entry);
+      }
+    });
+  }
+  function archiveBatchRelease(source) {
+    if (!ARCHIVE_BATCH_SOURCES.has(source))
+      return;
+    archiveBatchActive--;
+    archiveBatchWaiters.shift()?.grant();
+  }
   async function refreshOne(source, simulateFail) {
     lastAttemptedAt = new Date().toISOString();
     try {
       if (simulateFail) {
         throw new Error("Simulated failure (data-health fault-injection test)");
       }
-      const result = await fetchSource(source, new AbortController().signal);
+      await archiveBatchAcquire(source);
+      let result;
+      try {
+        result = await fetchSource(source, new AbortController().signal);
+      } finally {
+        archiveBatchRelease(source);
+      }
       const existing = memory.get(source);
       let data = result.data;
       if (source === "facilities" && existing?.data) {
@@ -16951,7 +17089,7 @@ Error generating stack: ` + x.message + `
     border: ["scores", "boundary", "ferry", "fx", "departure", "traffic", "driving", "parking", "weather", "rain", "aqhi", "facilities", "ae", "ev", "water", "outdoors", "food", "beach", "health", "holidays", "briefing", "compare", "trends", "culture", "press", "jobs", "prices"],
     medical: ["ae", "health", "facilities", "aqhi", "weather", "rain", "food", "traffic", "parking", "boundary", "driving", "departure", "water", "outdoors", "ev", "beach", "holidays", "scores", "briefing", "compare", "trends", "culture", "prices", "ferry", "press", "jobs", "fx"]
   };
-  var VERSION = "v20270101b";
+  var VERSION = "v20270101c";
   var STALE_AFTER_MINUTES = {
     weather: 20,
     rain: 25,
@@ -26469,6 +26607,7 @@ ${xrefAt}
     "rain",
     "aqhi",
     "pollutants",
+    "outdoors",
     "traffic",
     "roadworks",
     "journey",
@@ -26480,7 +26619,6 @@ ${xrefAt}
     "crossferry",
     "water",
     "street",
-    "outdoors",
     "food",
     "cctv",
     "beach",
