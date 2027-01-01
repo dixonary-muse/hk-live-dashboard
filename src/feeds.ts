@@ -255,16 +255,35 @@ function mirrorBases(): string[] {
   return [...MIRROR_BASES, new URL("data/", window.location.href).href];
 }
 
+/* GitHub Pages serves data/ with Cache-Control: max-age=600, and the
+ * CDN ignores the browser's cache:"no-store" — a fresh snapshot commit
+ * stayed invisible for up to 10 minutes (Dixon saw the 17:34 snapshot
+ * at 17:52 after the 17:49 commit). Bust the CDN cache with a 5-minute
+ * bucket query: worst-case staleness ~5 minutes, while repeated loads
+ * inside one bucket still share the CDN/browser cache entry. */
+function mirrorBucket(): number {
+  return Math.floor(Date.now() / 300_000);
+}
+function mirrorUrl(base: string, key: string): URL {
+  const u = new URL(key, base);
+  u.searchParams.set("t", String(mirrorBucket()));
+  return u;
+}
+
 const mirrorManifestPromises = new Map<
   string,
   Promise<MirrorManifest | null>
 >();
 function loadMirrorManifest(base: string): Promise<MirrorManifest | null> {
-  let promise = mirrorManifestPromises.get(base);
+  // Keyed by bucket too: a successful manifest must not be pinned for
+  // the whole session, or the 5-minute auto-refresh never sees newer
+  // snapshots.
+  const cacheKey = `${base}|${mirrorBucket()}`;
+  let promise = mirrorManifestPromises.get(cacheKey);
   if (!promise) {
     promise = (async () => {
       try {
-        const res = await fetch(new URL("manifest.json", base), {
+        const res = await fetch(mirrorUrl(base, "manifest.json"), {
           cache: "no-store",
           signal: AbortSignal.timeout(15_000),
         });
@@ -274,11 +293,11 @@ function loadMirrorManifest(base: string): Promise<MirrorManifest | null> {
         return null;
       }
     })();
-    mirrorManifestPromises.set(base, promise);
+    mirrorManifestPromises.set(cacheKey, promise);
     // A failed manifest load should not poison the whole session:
     // allow the next refresh round to try again.
     promise.then((m) => {
-      if (!m) mirrorManifestPromises.delete(base);
+      if (!m) mirrorManifestPromises.delete(cacheKey);
     });
   }
   return promise;
@@ -310,7 +329,7 @@ export async function fetchViaMirror(
   for (const { base, entry } of candidates) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const res = await fetch(new URL(key, base), {
+        const res = await fetch(mirrorUrl(base, key), {
           cache: "no-store",
           signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
         });
