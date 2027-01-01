@@ -13236,12 +13236,19 @@ Error generating stack: ` + x.message + `
       return "clp.json";
     return null;
   }
-  var mirrorManifestPromise = null;
-  function loadMirrorManifest() {
-    if (!mirrorManifestPromise) {
-      mirrorManifestPromise = (async () => {
+  var MIRROR_BASES = [
+    "https://dixonary-muse.github.io/hk-live-data/data/"
+  ];
+  function mirrorBases() {
+    return [...MIRROR_BASES, new URL("data/", window.location.href).href];
+  }
+  var mirrorManifestPromises = new Map;
+  function loadMirrorManifest(base) {
+    let promise = mirrorManifestPromises.get(base);
+    if (!promise) {
+      promise = (async () => {
         try {
-          const res = await fetch(new URL("data/manifest.json", window.location.href), {
+          const res = await fetch(new URL("manifest.json", base), {
             cache: "no-store",
             signal: AbortSignal.timeout(15000)
           });
@@ -13252,43 +13259,47 @@ Error generating stack: ` + x.message + `
           return null;
         }
       })();
-      mirrorManifestPromise.then((m) => {
+      mirrorManifestPromises.set(base, promise);
+      promise.then((m) => {
         if (!m)
-          mirrorManifestPromise = null;
+          mirrorManifestPromises.delete(base);
       });
     }
-    return mirrorManifestPromise;
+    return promise;
   }
   async function fetchViaMirror(url, signal, opts = {}) {
     const key = mirrorKeyFor(url);
     if (!key)
       throw new Error(`No snapshot mirror for ${url}`);
-    const manifest = await loadMirrorManifest();
-    const entry = manifest?.files?.[key];
-    if (!entry || entry.status === "error" || !entry.fetchedAt) {
+    const bases = mirrorBases();
+    const manifests = await Promise.all(bases.map(loadMirrorManifest));
+    const candidates = bases.map((base, i) => ({ base, entry: manifests[i]?.files?.[key] })).filter((c) => Boolean(c.entry && c.entry.status !== "error" && c.entry.fetchedAt)).sort((a, b) => String(b.entry.fetchedAt).localeCompare(String(a.entry.fetchedAt)));
+    if (candidates.length === 0) {
       throw new Error(`no snapshot for ${key}`);
     }
     const timeoutMs = Math.max(opts.timeoutMs ?? FETCH_TIMEOUT_MS, 30000);
     let lastError = null;
-    for (let attempt = 0;attempt < 2; attempt++) {
-      try {
-        const res = await fetch(new URL(`data/${key}`, window.location.href), {
-          cache: "no-store",
-          signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
-        });
-        if (!res.ok)
-          throw new Error(`HTTP ${res.status} for data/${key}`);
-        const buf = await res.arrayBuffer();
-        if (buf.byteLength === 0)
-          throw new Error(`empty snapshot data/${key}`);
-        archiveHits.set(url, { route: "snapshot", time: entry.fetchedAt });
-        return buf;
-      } catch (e) {
-        lastError = e;
-        if (signal.aborted)
-          throw e;
-        if (attempt === 0)
-          await new Promise((r) => setTimeout(r, 800));
+    for (const { base, entry } of candidates) {
+      for (let attempt = 0;attempt < 2; attempt++) {
+        try {
+          const res = await fetch(new URL(key, base), {
+            cache: "no-store",
+            signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+          });
+          if (!res.ok)
+            throw new Error(`HTTP ${res.status} for ${base}${key}`);
+          const buf = await res.arrayBuffer();
+          if (buf.byteLength === 0)
+            throw new Error(`empty snapshot ${base}${key}`);
+          archiveHits.set(url, { route: "snapshot", time: entry.fetchedAt });
+          return buf;
+        } catch (e) {
+          lastError = e;
+          if (signal.aborted)
+            throw e;
+          if (attempt === 0)
+            await new Promise((r) => setTimeout(r, 800));
+        }
       }
     }
     throw lastError instanceof Error ? lastError : new Error(`snapshot fetch failed for ${key}`);
@@ -17253,7 +17264,7 @@ Error generating stack: ` + x.message + `
     border: ["scores", "boundary", "ferry", "fx", "departure", "traffic", "driving", "parking", "weather", "rain", "aqhi", "facilities", "ae", "ev", "water", "outdoors", "food", "beach", "health", "holidays", "briefing", "compare", "trends", "culture", "press", "jobs", "prices"],
     medical: ["ae", "health", "facilities", "aqhi", "weather", "rain", "food", "traffic", "parking", "boundary", "driving", "departure", "water", "outdoors", "ev", "beach", "holidays", "scores", "briefing", "compare", "trends", "culture", "prices", "ferry", "press", "jobs", "fx"]
   };
-  var VERSION = "v20270101e";
+  var VERSION = "v20270101f";
   var STALE_AFTER_MINUTES = {
     weather: 20,
     rain: 25,
@@ -28481,8 +28492,8 @@ ${xrefAt}
       {
         title: { zh: "呢個係咩", en: "What this is" },
         body: {
-          zh: `全港即時生活儀表板 GitHub 版（${VERSION}），係 Muse 版嘅原樣移植。所有卡用 DATA.GOV.HK／政府部門開放數據，由你部裝置嘅瀏覽器直接擷取，唔經任何伺服器；設定、上次成功資料同趨勢快照只存喺裝置 localStorage。個別來源如果唔容許瀏覽器跨站擷取（CORS），會經 GitHub 快照鏡像攞同一份官方檔案（GitHub Actions 每 15 分鐘喺伺服器端擷取一次，慢來源按其更新頻率），卡底標明快照時間，唔係即時；快照攞唔到先至試 DATA.GOV.HK 歷史檔案同直連。口岸排隊快照超過一小時、路邊位空位唔係今日快照嗰陣會寧願唔顯示數字。連快照都攞唔到嘅來源（例如中電充電站 API 回傳 403、水務署主機連唔上時嘅停水通告）嗰張卡會老實顯示更新失敗同上次資料，唔會扮有數據。地圖係示意圖：圖釘喺真座標、無街道底圖，路線連結照開 Google Maps。開啟嗰陣畫面即刻顯示：有上次資料會先出上次資料（標明擷取時間），跟住逐個來源一路擷取一路顯示，唔使等最慢嗰個；摘要上面有「已載入 X/Y 個來源」進度，未載入嘅部分會講明，唔會當作正常。某個來源失敗嗰陣，嗰張卡顯示上次成功資料並標明，其餘卡照常。開啟期間約每 5 分鐘自動更新，每張卡可以逐張重試；趨勢快照喺開啟／更新嗰陣記錄，最多每 15 分鐘一次，唔會通知你。更新（手動、自動、逐卡重試）同樣逐個來源原地換入，保留上次資料同捲動位置，只顯示「載入中／更新中」徽章，唔會清空畫面；載入期間可以捲動、切換語言／字體／情境，唔會中斷載入。頂部係精簡單行 header，分享／地圖／自訂主頁／數據健康喺下面可橫向捲動嘅按鈕列。`,
-          en: `The Hong Kong Live Dashboard GitHub version (${VERSION}), an identical port of the Muse version. All cards use DATA.GOV.HK / department open data, fetched directly by your browser with no server in between; settings, last-good data and trend snapshots live only in this device’s localStorage. If a source does not allow browser cross-origin fetching (CORS), the same official file is served from a GitHub snapshot mirror instead (GitHub Actions fetches it server-side every 15 minutes; slow sources at their own cadence), labelled with its snapshot time in the card footer — not real-time; the DATA.GOV.HK Historical Archive and a direct fetch remain fallbacks. Boundary queues older than an hour and on-street vacancies that are not today's snapshot are suppressed rather than shown. Sources even the snapshot cannot reach (e.g. the CLP charger API returning 403, or water notices while the WSD host is unreachable) honestly show the update failure and last good data instead of faking figures. The map is schematic: pins at real coordinates with no street base map; route links still open Google Maps. On open the page shows immediately: last good data first when there is any (labelled with its fetched time), then each source loads and displays one by one — no waiting for the slowest. A “X of Y sources loaded” progress line sits above the summary, and parts still loading are named, never treated as normal. If one source fails, its card shows the last good data with a badge while the rest keep working. Auto-refreshes about every 5 minutes while open, each card can be retried individually, and trend snapshots are recorded on open/refresh, at most every 15 minutes, without notifying you. Every refresh (manual, automatic, per-card retry) swaps sources in one by one, keeping last good data and your scroll position — only a Loading/Updating badge shows; the screen never blanks. You can scroll and switch language, font or scenario while loading continues. The header is a slim single row; Share / Map / Customise / Data health live in the horizontally scrollable chip row below it.`
+          zh: `全港即時生活儀表板 GitHub 版（${VERSION}），係 Muse 版嘅原樣移植。所有卡用 DATA.GOV.HK／政府部門開放數據，由你部裝置嘅瀏覽器直接擷取，唔經任何伺服器；設定、上次成功資料同趨勢快照只存喺裝置 localStorage。個別來源如果唔容許瀏覽器跨站擷取（CORS），會經 GitHub 快照鏡像攞同一份官方檔案（存喺 hk-live-data 數據 repo，GitHub Actions 每 15 分鐘喺伺服器端擷取一次，慢來源按其更新頻率），卡底標明快照時間，唔係即時；快照攞唔到先至試 DATA.GOV.HK 歷史檔案同直連。口岸排隊快照超過一小時、路邊位空位唔係今日快照嗰陣會寧願唔顯示數字。連快照都攞唔到嘅來源（例如中電充電站 API 回傳 403、水務署主機連唔上時嘅停水通告）嗰張卡會老實顯示更新失敗同上次資料，唔會扮有數據。地圖係示意圖：圖釘喺真座標、無街道底圖，路線連結照開 Google Maps。開啟嗰陣畫面即刻顯示：有上次資料會先出上次資料（標明擷取時間），跟住逐個來源一路擷取一路顯示，唔使等最慢嗰個；摘要上面有「已載入 X/Y 個來源」進度，未載入嘅部分會講明，唔會當作正常。某個來源失敗嗰陣，嗰張卡顯示上次成功資料並標明，其餘卡照常。開啟期間約每 5 分鐘自動更新，每張卡可以逐張重試；趨勢快照喺開啟／更新嗰陣記錄，最多每 15 分鐘一次，唔會通知你。更新（手動、自動、逐卡重試）同樣逐個來源原地換入，保留上次資料同捲動位置，只顯示「載入中／更新中」徽章，唔會清空畫面；載入期間可以捲動、切換語言／字體／情境，唔會中斷載入。頂部係精簡單行 header，分享／地圖／自訂主頁／數據健康喺下面可橫向捲動嘅按鈕列。`,
+          en: `The Hong Kong Live Dashboard GitHub version (${VERSION}), an identical port of the Muse version. All cards use DATA.GOV.HK / department open data, fetched directly by your browser with no server in between; settings, last-good data and trend snapshots live only in this device’s localStorage. If a source does not allow browser cross-origin fetching (CORS), the same official file is served from a GitHub snapshot mirror instead (kept in the hk-live-data data repo; GitHub Actions fetches it server-side every 15 minutes, slow sources at their own cadence), labelled with its snapshot time in the card footer — not real-time; the DATA.GOV.HK Historical Archive and a direct fetch remain fallbacks. Boundary queues older than an hour and on-street vacancies that are not today's snapshot are suppressed rather than shown. Sources even the snapshot cannot reach (e.g. the CLP charger API returning 403, or water notices while the WSD host is unreachable) honestly show the update failure and last good data instead of faking figures. The map is schematic: pins at real coordinates with no street base map; route links still open Google Maps. On open the page shows immediately: last good data first when there is any (labelled with its fetched time), then each source loads and displays one by one — no waiting for the slowest. A “X of Y sources loaded” progress line sits above the summary, and parts still loading are named, never treated as normal. If one source fails, its card shows the last good data with a badge while the rest keep working. Auto-refreshes about every 5 minutes while open, each card can be retried individually, and trend snapshots are recorded on open/refresh, at most every 15 minutes, without notifying you. Every refresh (manual, automatic, per-card retry) swaps sources in one by one, keeping last good data and your scroll position — only a Loading/Updating badge shows; the screen never blanks. You can scroll and switch language, font or scenario while loading continues. The header is a slim single row; Share / Map / Customise / Data health live in the horizontally scrollable chip row below it.`
         }
       },
       {
