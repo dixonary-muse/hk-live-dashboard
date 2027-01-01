@@ -134,7 +134,7 @@ export const SCENARIO_ORDER: Record<Scenario, CardId[]> = {
   medical: ["ae", "health", "facilities", "aqhi", "weather", "rain", "food", "traffic", "parking", "boundary", "driving", "departure", "water", "outdoors", "ev", "beach", "holidays", "scores", "briefing", "compare", "trends", "culture", "prices", "ferry", "press", "jobs", "fx"],
 };
 
-export const VERSION = "v20270101b";
+export const VERSION = "v20270101c";
 
 /**
  * Per-source "may be out of date" threshold, in minutes since the last

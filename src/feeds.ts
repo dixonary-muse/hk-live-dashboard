@@ -347,7 +347,8 @@ function archiveCacheKey(url: string): string {
   return `hk-live-dashboard-archive-${h.toString(36)}`;
 }
 
-/* Archive request scheduler (v20270101b). app.data.gov.hk is
+/* Archive request scheduler (v20270101b, cap lowered in
+ * v20270101c). app.data.gov.hk is
  * HTTP/1.1, so Chromium allows ~6 connections to it; the first
  * version fired up to 10 candidate probes per file in parallel —
  * ~70 archive requests at once from the first six sources, 160 over
@@ -355,12 +356,16 @@ function archiveCacheKey(url: string): string {
  * budget waiting for a connection, so in a real browser the rescued
  * cards timed out in the queue and showed errors, while a jsdom
  * simulation with no connection limit passed 34/40. Every archive
- * request now goes through this scheduler: at most 6 in flight (the browser's own per-host limit), and
+ * request now goes through this scheduler: at most 3 in flight
+ * (below the browser's ~6 per-host limit — under load the archive
+ * host intermittently closes connections without responding, and
+ * fewer concurrent requests plus same-stamp retries below ride
+ * that out), and
  * the timeout clock starts when the request is actually dispatched,
  * not while it waits its turn. Probing below is sequential
  * newest-first and stops at the first hit, so a typical file costs
  * ~3 requests instead of 10 fired blind. */
-const ARCHIVE_MAX_CONCURRENT = 6;
+const ARCHIVE_MAX_CONCURRENT = 3;
 let archiveActive = 0;
 // Two lanes: deterministic requests (version list, known-stamp
 // get-file) jump ahead of speculative candidate probes, so daily
@@ -446,18 +451,124 @@ export async function archiveGetFile(
   return buf;
 }
 
+/** Retryable archive failure: connection closed without response
+ *  (browser "Failed to fetch"), timeout, or 429/5xx. A 404 is a
+ *  definitive miss (archiveGetFile returns null) and is never
+ *  retried; other 4xx are definitive too. */
+function isRetryableArchiveError(e: unknown): boolean {
+  if (e instanceof Error) {
+    const m = /^HTTP (\d+) from app\.data\.gov\.hk$/.exec(e.message);
+    if (m) {
+      const status = Number(m[1]);
+      return status === 429 || status >= 500;
+    }
+  }
+  return true; // network error / timeout / aborted body read
+}
+
+const archiveSleep = (ms: number) =>
+  new Promise((r) => setTimeout(r, ms));
+
+/** get-file with same-stamp retries on network failure
+ *  (v20270101c). Under load app.data.gov.hk intermittently closes
+ *  the connection without responding; the same stamp succeeds
+ *  seconds later. The old code treated that as a candidate miss
+ *  and burned the next stamps the same way, so whole cards
+ *  errored in a real browser. Only a 404 returns null (a true
+ *  miss, safe to session-cache); network failures are retried
+ *  here and never recorded as misses. */
+export async function archiveGetFileRetry(
+  url: string,
+  stamp: string,
+  signal: AbortSignal,
+  timeoutMs: number = FETCH_TIMEOUT_MS,
+  priority = false,
+): Promise<ArrayBuffer | null> {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await archiveGetFile(url, stamp, signal, timeoutMs, priority);
+    } catch (e) {
+      if (signal.aborted) throw e;
+      lastError = e;
+      if (!isRetryableArchiveError(e) || attempt === 2) throw e;
+      await archiveSleep(attempt === 0 ? 1000 : 3000);
+      if (signal.aborted) throw e;
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("Archive get-file failed");
+}
+
+/** Normalise one archive timestamp to "YYYYMMDD-HHMM", or null.
+ *  The list endpoint has been observed returning both
+ *  "20261231-2307" strings and bare 202612312307 numbers (and
+ *  get-file URLs / filenames embedding either form); accept all. */
+export function normalizeArchiveStamp(value: unknown): string | null {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    value = String(Math.trunc(value));
+  }
+  if (typeof value !== "string") return null;
+  const dashed = /(\d{8})-(\d{4})/.exec(value);
+  if (dashed) return `${dashed[1]}-${dashed[2]}`;
+  const bare = /^(\d{8})(\d{4})$/.exec(value.trim());
+  if (bare) return `${bare[1]}-${bare[2]}`;
+  // get-file URL: ...?time=20261231-2307&... or time=202612312307
+  const inUrl = /[?&]time=(\d{8})-?(\d{4})/.exec(value);
+  if (inUrl) return `${inUrl[1]}-${inUrl[2]}`;
+  return null;
+}
+
+/** Extract every snapshot stamp from a list-file-versions payload,
+ *  tolerating both observed shapes:
+ *  - { timestamps: ["20261231-2307", ...],
+ *      "latest-file-before-start-date": { timestamp: "20261231-2307" } }
+ *  - { timestamps: [202612312307, ...],
+ *      "latest-file-before": { url: "...get-file?time=...",
+ *                              timestamp: 202612312307 },
+ *      "data-files": ["...get-file?time=...", ...] }
+ *  Date-only entries (zip bundles, "20261231") carry no HHMM and
+ *  are rejected by normalizeArchiveStamp. */
+export function parseArchiveVersionStamps(payload: unknown): string[] {
+  const stamps = new Set<string>();
+  const add = (v: unknown) => {
+    const stamp = normalizeArchiveStamp(v);
+    if (stamp) stamps.add(stamp);
+  };
+  const addEntry = (v: unknown) => {
+    if (v && typeof v === "object") {
+      const o = v as Record<string, unknown>;
+      add(o.timestamp);
+      add(o.url);
+      add(o.filename);
+    } else {
+      add(v);
+    }
+  };
+  if (payload && typeof payload === "object") {
+    const o = payload as Record<string, unknown>;
+    if (Array.isArray(o.timestamps)) o.timestamps.forEach(addEntry);
+    if (Array.isArray(o["data-files"])) o["data-files"].forEach(addEntry);
+    addEntry(o["latest-file-before"]);
+    addEntry(o["latest-file-before-start-date"]);
+    add(o["latest-doc-date-before-start-date"]);
+  }
+  return [...stamps].sort();
+}
+
 /** list-file-versions for one day, through the same scheduler
- *  (it used to queue behind the probe storm and time out). */
+ *  (it used to queue behind the probe storm and time out).
+ *  Returns normalised snapshot stamps, oldest first. Retries
+ *  connection-close/5xx with backoff (v20270101c); a 400 (e.g.
+ *  start=end=today) is definitive and not retried. */
 export async function archiveListVersions(
   url: string,
   day: string,
   signal: AbortSignal,
-): Promise<{
-  timestamps?: string[];
-  "latest-file-before-start-date"?: { timestamp?: string };
-}> {
+): Promise<string[]> {
   let lastError: unknown = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const { status, buf } = await archiveRequest(
         `https://app.data.gov.hk/v1/historical-archive/list-file-versions?start=${day}&end=${day}&url=${encodeURIComponent(url)}`,
@@ -468,14 +579,15 @@ export async function archiveListVersions(
       if (status < 200 || status >= 300) {
         throw new Error(`HTTP ${status} from app.data.gov.hk`);
       }
-      return JSON.parse(new TextDecoder("utf-8").decode(buf)) as {
-        timestamps?: string[];
-        "latest-file-before-start-date"?: { timestamp?: string };
-      };
+      return parseArchiveVersionStamps(
+        JSON.parse(new TextDecoder("utf-8").decode(buf)) as unknown,
+      );
     } catch (e) {
       lastError = e;
       if (signal.aborted) throw e;
-      if (attempt === 0) await new Promise((r) => setTimeout(r, 600));
+      if (!isRetryableArchiveError(e) || attempt === 2) throw e;
+      await archiveSleep(attempt === 0 ? 1000 : 3000);
+      if (signal.aborted) throw e;
     }
   }
   throw lastError instanceof Error
@@ -500,12 +612,13 @@ export async function fetchViaArchive(
   const misses = archiveMisses.get(url) ?? new Set<string>();
   archiveMisses.set(url, misses);
   const candidates = archiveCandidates(cadence, now).filter((s) => !misses.has(s));
-  // Known-good snapshot from a previous load: probe it after today's
-  // newer candidates (freshness first) but before the list fallback.
+  // Known-good snapshot from a previous load: probe it third, after
+  // today's typical-minute candidates (freshness first) but inside
+  // the probe cap and before the list fallback.
   try {
     const cached = window.localStorage.getItem(archiveCacheKey(url));
     if (cached && /^\d{8}-\d{4}$/.test(cached) && !candidates.includes(cached)) {
-      candidates.push(cached);
+      candidates.splice(Math.min(2, candidates.length), 0, cached);
     }
   } catch {
     /* storage unavailable; probing still works */
@@ -516,10 +629,13 @@ export async function fetchViaArchive(
   // host's ~6 browser connections — see the scheduler note above).
   // The scheduler caps archive concurrency across all sources, so
   // sequential probing per file still overlaps between files.
-  for (const stamp of candidates.slice(0, 10)) {
+  // Cap speculative probing at 6 stamps (typical minute current +
+  // previous hour first); beyond that the deterministic list
+  // fallback below is cheaper than more guesses.
+  for (const stamp of candidates.slice(0, 6)) {
     let buf: ArrayBuffer | null = null;
     try {
-      buf = await archiveGetFile(url, stamp, signal, timeoutMs);
+      buf = await archiveGetFileRetry(url, stamp, signal, timeoutMs);
     } catch (e) {
       if (signal.aborted) throw e;
       lastError = e;
@@ -534,33 +650,39 @@ export async function fetchViaArchive(
       }
       return buf;
     }
+    // Only a definitive 404 reaches here (network failures throw
+    // after retries) — safe to session-cache as a miss.
     misses.add(stamp);
   }
   // Deterministic fallback (primary route for daily files): list
-  // yesterday's versions, then the day before; latest-file-before-
-  // start-date covers sparse files (holidays, property, healthx).
+  // yesterday's versions, then the day before; latest-file-before
+  // covers sparse files (holidays, property, healthx). Stamps are
+  // normalised by archiveListVersions (both payload shapes). Try
+  // the newest few stamps in case the very latest 404s.
   for (const offset of [-1, -2]) {
     try {
       const d = hkParts(new Date(now.getTime() + offset * 86400 * 1000));
       const day = `${d.y}${pad2(d.m)}${pad2(d.day)}`;
-      const versions = await archiveListVersions(url, day, signal);
-      const stamps = [
-        ...(versions.timestamps ?? []),
-        versions["latest-file-before-start-date"]?.timestamp ?? "",
-      ]
-        .filter((s) => /^\d{8}-\d{4}$/.test(s))
-        .sort();
-      const latest = stamps.at(-1);
-      if (!latest) continue;
-      const buf = await archiveGetFile(url, latest, signal, timeoutMs, true);
-      if (buf) {
-        archiveHits.set(url, isoOfStamp(latest));
-        try {
-          window.localStorage.setItem(archiveCacheKey(url), latest);
-        } catch {
-          /* best-effort */
+      const stamps = await archiveListVersions(url, day, signal);
+      for (const stamp of stamps.slice(-3).reverse()) {
+        if (misses.has(stamp)) continue;
+        const buf = await archiveGetFileRetry(
+          url,
+          stamp,
+          signal,
+          timeoutMs,
+          true,
+        );
+        if (buf) {
+          archiveHits.set(url, isoOfStamp(stamp));
+          try {
+            window.localStorage.setItem(archiveCacheKey(url), stamp);
+          } catch {
+            /* best-effort */
+          }
+          return buf;
         }
-        return buf;
+        misses.add(stamp);
       }
     } catch (e) {
       if (signal.aborted) throw e;
@@ -1200,16 +1322,10 @@ export async function fetchWater(signal: AbortSignal): Promise<SourceResult> {
     try {
       const d = hkDateParts(offset);
       const day = `${d.y}${pad(d.m)}${pad(d.d)}`;
-      const versions = await archiveListVersions(WSD_CSV_URL, day, signal);
-      const stamps = [
-        ...(versions.timestamps ?? []),
-        versions["latest-file-before-start-date"]?.timestamp ?? "",
-      ]
-        .filter((s) => /^\d{8}-\d{4}$/.test(s))
-        .sort();
+      const stamps = await archiveListVersions(WSD_CSV_URL, day, signal);
       const latest = stamps.at(-1);
       if (!latest) throw new Error(`No archived water file for ${day}`);
-      const buf = await archiveGetFile(WSD_CSV_URL, latest, signal, FETCH_TIMEOUT_MS, true);
+      const buf = await archiveGetFileRetry(WSD_CSV_URL, latest, signal, FETCH_TIMEOUT_MS, true);
       if (!buf) throw new Error(`No archived water file for ${day}`);
       const notices = parseWaterCsv(decodeWsdCsv(buf));
       const iso = `${latest.slice(0, 4)}-${latest.slice(4, 6)}-${latest.slice(6, 8)}T${latest.slice(9, 11)}:${latest.slice(11, 13)}:00+08:00`;

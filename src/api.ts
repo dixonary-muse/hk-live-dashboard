@@ -445,6 +445,59 @@ function maybeRecordTrend(): void {
 // slow source never blocks the others.
 const inFlightBySource = new Map<SourceId, Promise<void>>();
 
+/* Rescued-source batching (GitHub port v20270101c, Dixon: "If there
+ * are too many API calls in parallel, try limit it and do them in
+ * separate batches"). Sources whose files fall back to the
+ * DATA.GOV.HK Historical Archive (app.data.gov.hk) are fetched in
+ * batches: at most 3 rescued sources at a time, priority batch
+ * (aqhi/rain/wind/outdoors/pollutants) first, the rest FIFO.
+ * Direct sources are not gated. Inside a rescued source, the
+ * archive scheduler in feeds.ts additionally caps archive
+ * requests at 3 concurrent. */
+const ARCHIVE_PRIORITY_SOURCES: ReadonlySet<SourceId> = new Set([
+  "aqhi", "rain", "wind", "outdoors", "pollutants",
+]);
+const ARCHIVE_BATCH_SOURCES: ReadonlySet<SourceId> = new Set([
+  ...ARCHIVE_PRIORITY_SOURCES,
+  "boundary", "street", "water", "food", "beach", "holidays",
+  "fuel", "pricewatch", "culture", "press", "vacancies",
+  "property", "healthx", "facilities",
+]);
+const ARCHIVE_BATCH_MAX = 3;
+let archiveBatchActive = 0;
+const archiveBatchWaiters: Array<{ grant: () => void; priority: boolean }> = [];
+
+async function archiveBatchAcquire(source: SourceId): Promise<void> {
+  if (!ARCHIVE_BATCH_SOURCES.has(source)) return;
+  if (archiveBatchActive < ARCHIVE_BATCH_MAX) {
+    archiveBatchActive++;
+    return;
+  }
+  const priority = ARCHIVE_PRIORITY_SOURCES.has(source);
+  await new Promise<void>((resolve) => {
+    const entry = {
+      priority,
+      grant: () => {
+        archiveBatchActive++;
+        resolve();
+      },
+    };
+    if (priority) {
+      const firstNormal = archiveBatchWaiters.findIndex((w) => !w.priority);
+      if (firstNormal === -1) archiveBatchWaiters.push(entry);
+      else archiveBatchWaiters.splice(firstNormal, 0, entry);
+    } else {
+      archiveBatchWaiters.push(entry);
+    }
+  });
+}
+
+function archiveBatchRelease(source: SourceId): void {
+  if (!ARCHIVE_BATCH_SOURCES.has(source)) return;
+  archiveBatchActive--;
+  archiveBatchWaiters.shift()?.grant();
+}
+
 async function refreshOne(
   source: SourceId,
   simulateFail: boolean,
@@ -456,7 +509,13 @@ async function refreshOne(
       // source keeps its last good snapshot and does not break others.
       throw new Error("Simulated failure (data-health fault-injection test)");
     }
-    const result = await fetchSource(source, new AbortController().signal);
+    await archiveBatchAcquire(source);
+    let result;
+    try {
+      result = await fetchSource(source, new AbortController().signal);
+    } finally {
+      archiveBatchRelease(source);
+    }
     const existing = memory.get(source);
     let data = result.data;
     // Facilities: a dataset that failed this round keeps its last-good

@@ -420,9 +420,15 @@ const SOURCE_KEYS: SourceId[] = [
  * order and each card fills in as its source returns.
  */
 const PRIORITY_SOURCES: SourceId[] = [
-  "weather", "wind", "rain", "aqhi", "pollutants", "traffic", "roadworks",
-  "journey", "tdas", "boundary", "ae", "parking", "ferry", "crossferry",
-  "water", "street", "outdoors", "food", "cctv", "beach", "health",
+  // GitHub port (v20270101c, Dixon's batching direction): the five
+  // priority archive-rescued sources (wind/rain/aqhi/pollutants/
+  // outdoors) sit in the first batch right after weather; the rest
+  // follow in batches through the rescued-source gate in api.ts
+  // (max 3 rescued sources at once) and the archive scheduler in
+  // feeds.ts (max 3 archive requests at once).
+  "weather", "wind", "rain", "aqhi", "pollutants", "outdoors", "traffic",
+  "roadworks", "journey", "tdas", "boundary", "ae", "parking", "ferry",
+  "crossferry", "water", "street", "food", "cctv", "beach", "health",
   "holidays", "ev", "clpev", "fuel", "fx", "hibor", "hkmax", "press",
   "vacancies", "urbtix", "library", "property", "stats", "healthx",
   "places", "facilities", "pricewatch", "culture", "programmes",
