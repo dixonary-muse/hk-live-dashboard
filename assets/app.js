@@ -13242,13 +13242,22 @@ Error generating stack: ` + x.message + `
   function mirrorBases() {
     return [...MIRROR_BASES, new URL("data/", window.location.href).href];
   }
+  function mirrorBucket() {
+    return Math.floor(Date.now() / 300000);
+  }
+  function mirrorUrl(base, key) {
+    const u = new URL(key, base);
+    u.searchParams.set("t", String(mirrorBucket()));
+    return u;
+  }
   var mirrorManifestPromises = new Map;
   function loadMirrorManifest(base) {
-    let promise = mirrorManifestPromises.get(base);
+    const cacheKey = `${base}|${mirrorBucket()}`;
+    let promise = mirrorManifestPromises.get(cacheKey);
     if (!promise) {
       promise = (async () => {
         try {
-          const res = await fetch(new URL("manifest.json", base), {
+          const res = await fetch(mirrorUrl(base, "manifest.json"), {
             cache: "no-store",
             signal: AbortSignal.timeout(15000)
           });
@@ -13259,10 +13268,10 @@ Error generating stack: ` + x.message + `
           return null;
         }
       })();
-      mirrorManifestPromises.set(base, promise);
+      mirrorManifestPromises.set(cacheKey, promise);
       promise.then((m) => {
         if (!m)
-          mirrorManifestPromises.delete(base);
+          mirrorManifestPromises.delete(cacheKey);
       });
     }
     return promise;
@@ -13282,7 +13291,7 @@ Error generating stack: ` + x.message + `
     for (const { base, entry } of candidates) {
       for (let attempt = 0;attempt < 2; attempt++) {
         try {
-          const res = await fetch(new URL(key, base), {
+          const res = await fetch(mirrorUrl(base, key), {
             cache: "no-store",
             signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
           });
@@ -17264,7 +17273,7 @@ Error generating stack: ` + x.message + `
     border: ["scores", "boundary", "ferry", "fx", "departure", "traffic", "driving", "parking", "weather", "rain", "aqhi", "facilities", "ae", "ev", "water", "outdoors", "food", "beach", "health", "holidays", "briefing", "compare", "trends", "culture", "press", "jobs", "prices"],
     medical: ["ae", "health", "facilities", "aqhi", "weather", "rain", "food", "traffic", "parking", "boundary", "driving", "departure", "water", "outdoors", "ev", "beach", "holidays", "scores", "briefing", "compare", "trends", "culture", "prices", "ferry", "press", "jobs", "fx"]
   };
-  var VERSION = "v20270101f";
+  var VERSION = "v20270101g";
   var STALE_AFTER_MINUTES = {
     weather: 20,
     rain: 25,
