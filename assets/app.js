@@ -13120,13 +13120,14 @@ Error generating stack: ` + x.message + `
   async function fetchBytes(url, signal, opts = {}) {
     let lastError = null;
     const attempts = ARCHIVE_ROUTES[url] ? 1 : opts.attempts ?? 2;
+    const directTimeoutMs = ARCHIVE_ROUTES[url] ? Math.min(opts.timeoutMs ?? FETCH_TIMEOUT_MS, 6000) : opts.timeoutMs ?? FETCH_TIMEOUT_MS;
     for (let attempt = 0;attempt < attempts; attempt++) {
       try {
         const res = await fetch(url, {
           headers: { Accept: "*/*" },
           signal: AbortSignal.any([
             signal,
-            AbortSignal.timeout(opts.timeoutMs ?? FETCH_TIMEOUT_MS)
+            AbortSignal.timeout(directTimeoutMs)
           ])
         });
         if (!res.ok)
@@ -13242,19 +13243,30 @@ Error generating stack: ` + x.message + `
     const at = (hh, mm) => new Date(Date.UTC(p.y, p.m - 1, p.day, hh, mm) - 8 * 3600 * 1000);
     const out = [];
     if (cadence.kind === "hourly") {
+      const typicalMinute = cadence.minutes[Math.floor(cadence.minutes.length / 2)] ?? 7;
+      const orderedMinutes = [...cadence.minutes].sort((a, b) => Math.abs(a - typicalMinute) - Math.abs(b - typicalMinute) || b - a);
       for (let h = 0;h < 2; h++) {
-        for (const m of [...cadence.minutes].sort((a, b) => b - a)) {
+        for (const m of orderedMinutes) {
           const t = at(p.hh - h, m);
           if (t <= now)
             out.push(t);
         }
       }
+      const typicalStamps = [at(p.hh, typicalMinute), at(p.hh - 1, typicalMinute)].filter((t) => t <= now).map((t) => t.getTime());
+      out.sort((a, b) => {
+        const ai = typicalStamps.indexOf(a.getTime());
+        const bi = typicalStamps.indexOf(b.getTime());
+        if (ai !== -1 || bi !== -1) {
+          return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+        }
+        return 0;
+      });
       out.splice(6);
-      const typical = cadence.minutes[Math.floor(cadence.minutes.length / 2)] ?? 7;
-      for (let h = 2;h < 6; h++) {
-        const t = at(p.hh - h, typical);
-        if (t <= now)
+      for (let h = 1;h < 6; h++) {
+        const t = at(p.hh - h, typicalMinute);
+        if (t <= now && !out.some((d) => d.getTime() === t.getTime())) {
           out.push(t);
+        }
       }
     } else if (cadence.kind === "grid") {
       const baseMin = p.mm - p.mm % cadence.stepMin;
@@ -13281,16 +13293,87 @@ Error generating stack: ` + x.message + `
       h = (h << 5) + h + url.charCodeAt(i) >>> 0;
     return `hk-live-dashboard-archive-${h.toString(36)}`;
   }
-  async function archiveGetFile(url, stamp, signal, timeoutMs) {
-    const res = await fetch(`https://app.data.gov.hk/v1/historical-archive/get-file?time=${stamp}&url=${encodeURIComponent(url)}`, {
-      headers: { Accept: "*/*" },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+  var ARCHIVE_MAX_CONCURRENT = 6;
+  var archiveActive = 0;
+  var archiveWaiters = [];
+  async function archiveAcquire(signal, priority) {
+    if (archiveActive < ARCHIVE_MAX_CONCURRENT) {
+      archiveActive++;
+      return;
+    }
+    await new Promise((resolve, reject) => {
+      const entry = {
+        priority,
+        grant: () => {
+          signal.removeEventListener("abort", onAbort);
+          archiveActive++;
+          resolve();
+        }
+      };
+      const onAbort = () => {
+        const i = archiveWaiters.indexOf(entry);
+        if (i >= 0)
+          archiveWaiters.splice(i, 1);
+        reject(new DOMException("Aborted", "AbortError"));
+      };
+      if (priority) {
+        const firstNormal = archiveWaiters.findIndex((w) => !w.priority);
+        if (firstNormal === -1)
+          archiveWaiters.push(entry);
+        else
+          archiveWaiters.splice(firstNormal, 0, entry);
+      } else {
+        archiveWaiters.push(entry);
+      }
+      if (signal.aborted)
+        onAbort();
+      else
+        signal.addEventListener("abort", onAbort, { once: true });
     });
-    if (res.status === 404)
+  }
+  function archiveRelease() {
+    archiveActive--;
+    archiveWaiters.shift()?.grant();
+  }
+  async function archiveRequest(url, signal, timeoutMs, priority = false) {
+    await archiveAcquire(signal, priority);
+    try {
+      const res = await fetch(url, {
+        headers: { Accept: "*/*" },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+      });
+      return { status: res.status, buf: await res.arrayBuffer() };
+    } finally {
+      archiveRelease();
+    }
+  }
+  async function archiveGetFile(url, stamp, signal, timeoutMs = FETCH_TIMEOUT_MS, priority = false) {
+    const { status, buf } = await archiveRequest(`https://app.data.gov.hk/v1/historical-archive/get-file?time=${stamp}&url=${encodeURIComponent(url)}`, signal, timeoutMs, priority);
+    if (status === 404)
       return null;
-    if (!res.ok)
-      throw new Error(`HTTP ${res.status} from app.data.gov.hk`);
-    return res.arrayBuffer();
+    if (status < 200 || status >= 300) {
+      throw new Error(`HTTP ${status} from app.data.gov.hk`);
+    }
+    return buf;
+  }
+  async function archiveListVersions(url, day, signal) {
+    let lastError = null;
+    for (let attempt = 0;attempt < 2; attempt++) {
+      try {
+        const { status, buf } = await archiveRequest(`https://app.data.gov.hk/v1/historical-archive/list-file-versions?start=${day}&end=${day}&url=${encodeURIComponent(url)}`, signal, FETCH_TIMEOUT_MS, true);
+        if (status < 200 || status >= 300) {
+          throw new Error(`HTTP ${status} from app.data.gov.hk`);
+        }
+        return JSON.parse(new TextDecoder("utf-8").decode(buf));
+      } catch (e) {
+        lastError = e;
+        if (signal.aborted)
+          throw e;
+        if (attempt === 0)
+          await new Promise((r) => setTimeout(r, 600));
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error("Archive version list failed");
   }
   async function fetchViaArchive(url, signal, opts = {}) {
     const cadence = ARCHIVE_ROUTES[url];
@@ -13308,37 +13391,30 @@ Error generating stack: ` + x.message + `
       }
     } catch {}
     let lastError = null;
-    const probes = candidates.slice(0, 10).map((stamp) => {
-      const ctl = new AbortController;
-      const promise = archiveGetFile(url, stamp, AbortSignal.any([signal, ctl.signal]), timeoutMs).then((buf) => ({ stamp, buf, error: null }), (error) => ({ stamp, buf: null, error }));
-      return { stamp, ctl, promise };
-    });
-    for (let i = 0;i < probes.length; i++) {
-      const probe = probes[i];
-      if (!probe)
+    for (const stamp of candidates.slice(0, 10)) {
+      let buf = null;
+      try {
+        buf = await archiveGetFile(url, stamp, signal, timeoutMs);
+      } catch (e) {
+        if (signal.aborted)
+          throw e;
+        lastError = e;
         continue;
-      const { stamp, buf, error } = await probe.promise;
-      if (signal.aborted)
-        throw error ?? new Error("Aborted");
+      }
       if (buf) {
-        for (const older of probes.slice(i + 1))
-          older.ctl.abort();
         archiveHits.set(url, isoOfStamp(stamp));
         try {
           window.localStorage.setItem(archiveCacheKey(url), stamp);
         } catch {}
         return buf;
       }
-      if (error)
-        lastError = error;
-      else
-        misses.add(stamp);
+      misses.add(stamp);
     }
     for (const offset of [-1, -2]) {
       try {
         const d = hkParts(new Date(now.getTime() + offset * 86400 * 1000));
         const day = `${d.y}${pad2(d.m)}${pad2(d.day)}`;
-        const versions = await fetchJson2(`https://app.data.gov.hk/v1/historical-archive/list-file-versions?start=${day}&end=${day}&url=${encodeURIComponent(url)}`, signal);
+        const versions = await archiveListVersions(url, day, signal);
         const stamps = [
           ...versions.timestamps ?? [],
           versions["latest-file-before-start-date"]?.timestamp ?? ""
@@ -13346,7 +13422,7 @@ Error generating stack: ` + x.message + `
         const latest = stamps.at(-1);
         if (!latest)
           continue;
-        const buf = await archiveGetFile(url, latest, signal, timeoutMs);
+        const buf = await archiveGetFile(url, latest, signal, timeoutMs, true);
         if (buf) {
           archiveHits.set(url, isoOfStamp(latest));
           try {
@@ -13840,7 +13916,7 @@ Error generating stack: ` + x.message + `
     let directError = null;
     try {
       const buf = await fetchBytes(WSD_CSV_URL, signal, {
-        timeoutMs: 8000,
+        timeoutMs: 6000,
         attempts: 1
       });
       const notices = parseWaterCsv(decodeWsdCsv(buf));
@@ -13859,7 +13935,7 @@ Error generating stack: ` + x.message + `
       try {
         const d = hkDateParts(offset);
         const day = `${d.y}${pad(d.m)}${pad(d.d)}`;
-        const versions = await fetchJson2(`https://app.data.gov.hk/v1/historical-archive/list-file-versions?start=${day}&end=${day}&url=${encodeURIComponent(WSD_CSV_URL)}`, signal);
+        const versions = await archiveListVersions(WSD_CSV_URL, day, signal);
         const stamps = [
           ...versions.timestamps ?? [],
           versions["latest-file-before-start-date"]?.timestamp ?? ""
@@ -13867,7 +13943,9 @@ Error generating stack: ` + x.message + `
         const latest = stamps.at(-1);
         if (!latest)
           throw new Error(`No archived water file for ${day}`);
-        const buf = await fetchBytes(`https://app.data.gov.hk/v1/historical-archive/get-file?time=${latest}&url=${encodeURIComponent(WSD_CSV_URL)}`, signal);
+        const buf = await archiveGetFile(WSD_CSV_URL, latest, signal, FETCH_TIMEOUT_MS, true);
+        if (!buf)
+          throw new Error(`No archived water file for ${day}`);
         const notices = parseWaterCsv(decodeWsdCsv(buf));
         const iso = `${latest.slice(0, 4)}-${latest.slice(4, 6)}-${latest.slice(6, 8)}T${latest.slice(9, 11)}:${latest.slice(11, 13)}:00+08:00`;
         return {
@@ -16030,11 +16108,12 @@ Error generating stack: ` + x.message + `
   async function fetchText(url, signal) {
     let lastError = null;
     const attempts = ARCHIVE_ROUTES[url] ? 1 : 2;
+    const directTimeoutMs = ARCHIVE_ROUTES[url] ? 6000 : FETCH_TIMEOUT_MS2;
     for (let attempt = 0;attempt < attempts; attempt++) {
       try {
         const res = await fetch(url, {
           headers: { Accept: "application/json, text/xml, */*" },
-          signal: AbortSignal.any([signal, AbortSignal.timeout(FETCH_TIMEOUT_MS2)])
+          signal: AbortSignal.any([signal, AbortSignal.timeout(directTimeoutMs)])
         });
         if (!res.ok)
           throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
@@ -16872,7 +16951,7 @@ Error generating stack: ` + x.message + `
     border: ["scores", "boundary", "ferry", "fx", "departure", "traffic", "driving", "parking", "weather", "rain", "aqhi", "facilities", "ae", "ev", "water", "outdoors", "food", "beach", "health", "holidays", "briefing", "compare", "trends", "culture", "press", "jobs", "prices"],
     medical: ["ae", "health", "facilities", "aqhi", "weather", "rain", "food", "traffic", "parking", "boundary", "driving", "departure", "water", "outdoors", "ev", "beach", "holidays", "scores", "briefing", "compare", "trends", "culture", "prices", "ferry", "press", "jobs", "fx"]
   };
-  var VERSION = "v20270101a";
+  var VERSION = "v20270101b";
   var STALE_AFTER_MINUTES = {
     weather: 20,
     rain: 25,
