@@ -1,16 +1,16 @@
 {
- "generatedAt": "2027-01-01T09:20:07.974Z",
+ "generatedAt": "2027-01-01T09:35:07.980Z",
  "files": {
   "aqhi-cht.xml": {
    "url": "https://www.aqhi.gov.hk/epd/ddata/html/out/aqhi_ind_rss_ChT.xml",
-   "fetchedAt": "2027-01-01T09:20:07.974Z",
+   "fetchedAt": "2027-01-01T09:35:07.980Z",
    "bytes": 7109,
    "status": "ok"
   },
   "aqhi-eng.xml": {
    "url": "https://www.aqhi.gov.hk/epd/ddata/html/out/aqhi_ind_rss_Eng.xml",
-   "fetchedAt": "2027-01-01T09:20:07.974Z",
-   "bytes": 7232,
+   "fetchedAt": "2027-01-01T09:35:07.980Z",
+   "bytes": 7242,
    "status": "ok"
   },
   "beach-en.rss": {
@@ -27,13 +27,13 @@
   },
   "boundary-r.json": {
    "url": "https://secure1.info.gov.hk/immd/mobileapps/2bb9ae17/data/CPQueueTimeR.json",
-   "fetchedAt": "2027-01-01T09:20:07.974Z",
+   "fetchedAt": "2027-01-01T09:35:07.980Z",
    "bytes": 485,
    "status": "ok"
   },
   "boundary-v.json": {
    "url": "https://secure1.info.gov.hk/immd/mobileapps/2bb9ae17/data/CPQueueTimeV.json",
-   "fetchedAt": "2027-01-01T09:20:07.974Z",
+   "fetchedAt": "2027-01-01T09:35:07.980Z",
    "bytes": 485,
    "status": "ok"
   },
@@ -42,30 +42,30 @@
    "fetchedAt": null,
    "bytes": null,
    "status": "error",
-   "lastAttempt": "2027-01-01T09:20:07.974Z",
+   "lastAttempt": "2027-01-01T09:35:07.980Z",
    "error": "HTTP 403"
   },
   "crossferry-arrival-en.csv": {
    "url": "https://www.mardep.gov.hk/e_files/en/opendata/arrival_en.csv",
-   "fetchedAt": "2027-01-01T09:20:07.974Z",
-   "bytes": 2522,
+   "fetchedAt": "2027-01-01T09:35:07.980Z",
+   "bytes": 2405,
    "status": "ok"
   },
   "crossferry-arrival-tc.csv": {
    "url": "https://www.mardep.gov.hk/e_files/hk/opendata/arrival_tc.csv",
-   "fetchedAt": "2027-01-01T09:20:07.974Z",
-   "bytes": 3088,
+   "fetchedAt": "2027-01-01T09:35:07.980Z",
+   "bytes": 3031,
    "status": "ok"
   },
   "crossferry-depart-en.csv": {
    "url": "https://www.mardep.gov.hk/e_files/en/opendata/depart_en.csv",
-   "fetchedAt": "2027-01-01T09:20:07.974Z",
+   "fetchedAt": "2027-01-01T09:35:07.980Z",
    "bytes": 2114,
    "status": "ok"
   },
   "crossferry-depart-tc.csv": {
    "url": "https://www.mardep.gov.hk/e_files/hk/opendata/depart_tc.csv",
-   "fetchedAt": "2027-01-01T09:20:07.974Z",
+   "fetchedAt": "2027-01-01T09:35:07.980Z",
    "bytes": 2638,
    "status": "ok"
   },
@@ -137,14 +137,14 @@
   },
   "pollutants-cht.xml": {
    "url": "https://www.aqhi.gov.hk/epd/ddata/html/out/24pc_ChT.xml",
-   "fetchedAt": "2027-01-01T09:20:07.974Z",
-   "bytes": 145917,
+   "fetchedAt": "2027-01-01T09:35:07.980Z",
+   "bytes": 145922,
    "status": "ok"
   },
   "pollutants-eng.xml": {
    "url": "https://www.aqhi.gov.hk/epd/ddata/html/out/24pc_Eng.xml",
-   "fetchedAt": "2027-01-01T09:20:07.974Z",
-   "bytes": 98586,
+   "fetchedAt": "2027-01-01T09:35:07.980Z",
+   "bytes": 98591,
    "status": "ok"
   },
   "press-en.xml": {
@@ -194,7 +194,9 @@
    "url": "https://data.weather.gov.hk/weatherAPI/hko_data/F3/Gridded_rainfall_nowcast.csv",
    "fetchedAt": "2027-01-01T09:20:07.974Z",
    "bytes": 2694110,
-   "status": "ok"
+   "status": "stale",
+   "lastAttempt": "2027-01-01T09:35:07.980Z",
+   "error": "The operation was aborted due to timeout"
   },
   "resp-flu-2026.csv": {
    "url": "https://www.chp.gov.hk/files/misc/detection_of_influenza_viruses_in_respiratory_specimens_in_2026_en.csv",
@@ -207,7 +209,7 @@
    "fetchedAt": null,
    "bytes": null,
    "status": "error",
-   "lastAttempt": "2027-01-01T09:20:07.974Z",
+   "lastAttempt": "2027-01-01T09:35:07.980Z",
    "error": "HTTP 404"
   },
   "resp-other-2026.csv": {
@@ -221,7 +223,7 @@
    "fetchedAt": null,
    "bytes": null,
    "status": "error",
-   "lastAttempt": "2027-01-01T09:20:07.974Z",
+   "lastAttempt": "2027-01-01T09:35:07.980Z",
    "error": "HTTP 404"
   },
   "restaurants-en.xml": {
@@ -244,7 +246,7 @@
   },
   "sensor-occupancy.json": {
    "url": "https://data.nmospiot.gov.hk/api/pvds/Download/occupancystatus",
-   "fetchedAt": "2027-01-01T09:20:07.974Z",
+   "fetchedAt": "2027-01-01T09:35:07.980Z",
    "bytes": 5588,
    "status": "ok"
   },
@@ -284,13 +286,13 @@
   },
   "street-occupancy.csv": {
    "url": "https://resource.data.one.gov.hk/td/psiparkingspaces/occupancystatus/occupancystatus.csv",
-   "fetchedAt": "2027-01-01T09:20:07.974Z",
-   "bytes": 717559,
+   "fetchedAt": "2027-01-01T09:35:07.980Z",
+   "bytes": 717556,
    "status": "ok"
   },
   "tide.csv": {
    "url": "https://data.weather.gov.hk/weatherAPI/hko_data/tide/ALL_en.csv",
-   "fetchedAt": "2027-01-01T09:20:07.974Z",
+   "fetchedAt": "2027-01-01T09:35:07.980Z",
    "bytes": 266,
    "status": "ok"
   },
@@ -324,19 +326,19 @@
    "fetchedAt": "2027-01-01T08:15:58.324Z",
    "bytes": 43993,
    "status": "stale",
-   "lastAttempt": "2027-01-01T09:20:07.974Z",
+   "lastAttempt": "2027-01-01T09:35:07.980Z",
    "error": "fetch failed"
   },
   "wind-en.csv": {
    "url": "https://data.weather.gov.hk/weatherAPI/hko_data/regional-weather/latest_10min_wind.csv",
-   "fetchedAt": "2027-01-01T09:20:07.974Z",
-   "bytes": 1292,
+   "fetchedAt": "2027-01-01T09:35:07.980Z",
+   "bytes": 1289,
    "status": "ok"
   },
   "wind-tc.csv": {
    "url": "https://data.weather.gov.hk/weatherAPI/hko_data/regional-weather/latest_10min_wind_uc.csv",
-   "fetchedAt": "2027-01-01T09:20:07.974Z",
-   "bytes": 1169,
+   "fetchedAt": "2027-01-01T09:35:07.980Z",
+   "bytes": 1162,
    "status": "ok"
   }
  }
