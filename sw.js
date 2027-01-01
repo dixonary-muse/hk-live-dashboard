@@ -5,13 +5,13 @@
    last-good snapshots in localStorage and labels their fetched
    times). Shared origin: cleanup deletes ONLY this app's own-prefix
    caches, never sibling apps' shells. */
-var CACHE = "hk-live-dashboard-v20270101f";
+var CACHE = "hk-live-dashboard-v20270101g";
 var SHELL = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
-  "./assets/style.css?v=20270101f",
-  "./assets/app.js?v=20270101f",
+  "./assets/style.css?v=20270101g",
+  "./assets/app.js?v=20270101g",
   "./assets/favicon.svg",
   "./assets/icons/icon-192.png",
   "./assets/icons/icon-512.png",
